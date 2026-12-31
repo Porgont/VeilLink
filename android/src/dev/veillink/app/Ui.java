@@ -12,9 +12,9 @@ import android.view.*;
 import android.widget.*;
 
 class Ui extends Activity {
-    static final int BG=0xff0d1118, PANEL=0xff181f2a, LINE=0xff2a3442, SOFT=0xff222d3b;
-    static final int INK=0xfff1f6fb, SUB=0xffa1afc1, MINT=0xff6ce5bc, DEEP=0xff102720;
-    static final int RED=0xffff8e8e, ALERT=0xff40262e, TEAL=0xff183932;
+    static final int BG=0xfff3f6f9, PANEL=0xffffffff, LINE=0xffe4eaf0, SOFT=0xffeff3f7;
+    static final int INK=0xff112336, SUB=0xff546478, MINT=0xff00795f, DEEP=0xffffffff;
+    static final int RED=0xffb6283c, ALERT=0xffffe7eb, TEAL=0xffe1f5ee;
     int dp(float n){return Math.round(getResources().getDisplayMetrics().density*n);}
     GradientDrawable box(int color,int radius){
         GradientDrawable d=new GradientDrawable();
@@ -56,7 +56,7 @@ class Ui extends Activity {
     }
     void paintButton(TextView v,int bg,int text) {
         v.setTextColor(text);
-        v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x326ce5bc),box(bg,14),box(INK,14)));
+        v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x23107866),box(bg,14),box(INK,14)));
     }
     TextView button(String text,int bg,int fg,Runnable action) {
         TextView v=label(text,15,fg,true);

@@ -138,6 +138,7 @@ namespace VeilLink {
             pairButton.Text=host==null?"修改端口":connected?"已连接":"配对手机";
             pairButton.Enabled=(!locked || host==null) && !connected;
             pairButton.Background=pairButton.Enabled?Mint:Soft;
+            pairButton.Label=pairButton.Enabled?Deep:Dim;
             panic.Background=locked?Teal:DarkRed;panic.Label=locked?Mint:Red;
             panic.Text=locked?"已切断  ·  手动解锁":"紧急切断"+(hotCut?"       Ctrl + Shift + F12":"");
             if(tray!=null) tray.Text="VeilLink  ·  "+(locked?"已锁定":connected?"传输中":"等待连接");

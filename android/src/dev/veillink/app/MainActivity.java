@@ -26,8 +26,12 @@ public final class MainActivity extends Ui {
     TextView status,headline,ip,connect,camDetails,micDetails,camConfig,micConfig,start,notice,preview,mute,transport,logoText;
     Switch video,audio;
     Meter meter;
-    LinearLayout liveActions;
+    LinearLayout liveActions,liveZoom;
+    boolean wide;
+    String zoomId="";
+    AlertDialog cameraDialog;
     boolean running,ready,starting,wasConnected;
+    Boolean oldPairState;
     AlertDialog pairDialog,previewDialog;
     String localMessage="";
     private static final int PERMISSIONS=11,CAMERA_SCAN=12,SCAN=13;
@@ -48,7 +52,17 @@ public final class MainActivity extends Ui {
             });
         },"VeilLink inventory").start();
     }
+    @Override public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        boolean wasPreview=previewDialog!=null;
+        if(wasPreview)previewDialog.dismiss();
+        build();
+        if(wasPreview)handler.postDelayed(this::showPreview,240);
+    }
     private void build() {
+        oldPairState=null;zoomId="";
+        wide=getResources().getConfiguration().orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE
+            && getResources().getConfiguration().screenWidthDp>560;
         FrameLayout base=new FrameLayout(this);base.setBackgroundColor(BG);
         base.setOnApplyWindowInsetsListener((v,i)->{
             if(Build.VERSION.SDK_INT>=30) {
@@ -62,16 +76,23 @@ public final class MainActivity extends Ui {
         scroll.setVerticalScrollBarEnabled(false);scroll.setFillViewport(true);
         base.addView(scroll,new FrameLayout.LayoutParams(-1,-1));
         LinearLayout page=col();
-        page.setPadding(dp(20),dp(20),dp(20),dp(26));
+        page.setPadding(dp(20),dp(wide?8:20),dp(20),dp(wide?12:26));
+        LinearLayout leftSide=page,controls=page;
+        if(wide) {
+            LinearLayout columns=row();columns.setGravity(Gravity.TOP);
+            leftSide=col();controls=col();
+            expand(columns,leftSide,1,0);expand(columns,controls,1.12f,16);
+            add(page,columns,0);
+        }
         int screen=getResources().getDisplayMetrics().widthPixels;
-        scroll.addView(page,new FrameLayout.LayoutParams(Math.min(screen,dp(560)),-2,Gravity.CENTER_HORIZONTAL));
+        scroll.addView(page,new FrameLayout.LayoutParams(Math.min(screen,dp(wide?1050:560)),-2,Gravity.CENTER_HORIZONTAL));
         LinearLayout top=row();
         ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.logo);
         top.addView(logo,new LinearLayout.LayoutParams(dp(38),dp(38)));
         logoText=label("VeilLink",19,INK,true);
         expand(top,logoText,1,10);
         TextView help=button("帮助",BG,SUB,this::help);
-        top.addView(help);add(page,top,0);
+        top.addView(help);add(leftSide,top,0);
 
         LinearLayout target=card();
         LinearLayout header=row();
@@ -80,13 +101,14 @@ public final class MainActivity extends Ui {
         add(target,header,0);
         headline=label("连接到电脑",24,INK,true);add(target,headline,13);
         ip=sub("正在读取本机设置…");add(target,ip,5);
-        connect=button("连接电脑",TEAL,MINT,this::pairing);add(target,connect,16);
-        add(page,target,18);
+        connect=button("连接电脑",MINT,DEEP,this::pairing);add(target,connect,16);
+        add(leftSide,target,wide?6:18);
         LinearLayout section=row();
         expand(section,label("传输内容",15,INK,true),1,0);
-        section.addView(label("按需开启",12,SUB,false));add(page,section,21);
+        section.addView(label("按需开启",12,SUB,false));add(controls,section,wide?12:21);
 
         LinearLayout content=card();
+        if(wide)content.setPadding(dp(15),dp(4),dp(15),dp(5));
         video=toggle("摄像头",s.video);
         audio=toggle("麦克风",s.audio);
         camDetails=sub("");micDetails=sub("");
@@ -94,11 +116,12 @@ public final class MainActivity extends Ui {
         micConfig=button("设置  ›",PANEL,MINT,this::audioOptions);
         add(content,lane("摄像头",video,camConfig),0);
         add(content,camDetails,0);
-        add(content,rule(),15);
-        add(content,lane("麦克风",audio,micConfig),7);
+        add(content,rule(),wide?4:15);
+        add(content,lane("麦克风",audio,micConfig),wide?0:7);
         add(content,micDetails,0);
         meter=new Meter(this);add(content,meter,10);
-        add(page,content,10);
+        add(controls,content,10);
+        liveZoom=col();add(controls,liveZoom,wide?4:10);
         liveActions=row();
         preview=button("手机取景",SOFT,INK,this::showPreview);
         mute=button("静音",SOFT,INK,()->{
@@ -106,12 +129,12 @@ public final class MainActivity extends Ui {
             if(active!=null)active.setMuted(!active.muted);
         });
         expand(liveActions,preview,1,0);expand(liveActions,mute,1,9);
-        add(page,liveActions,12);
+        add(leftSide,liveActions,12);
         start=button("开始传输",MINT,DEEP,this::toggleStream);start.setMinHeight(dp(56));
-        start.setTextSize(17);add(page,start,19);
-        notice=sub("");notice.setGravity(Gravity.CENTER);add(page,notice,12);
+        start.setTextSize(17);add(leftSide,start,wide?10:19);
+        notice=sub("");notice.setGravity(Gravity.CENTER);add(leftSide,notice,10);
         TextView privacy=sub("电脑端无取景窗口  ·  音视频仅在本地传输");
-        privacy.setGravity(Gravity.CENTER);add(page,privacy,15);
+        privacy.setGravity(Gravity.CENTER);add(wide?controls:page,privacy,12);
         setContentView(base);
         video.setOnCheckedChangeListener((b,on)->{s.video=on;changed();});
         audio.setOnCheckedChangeListener((b,on)->{s.audio=on;changed();});
@@ -120,8 +143,8 @@ public final class MainActivity extends Ui {
     Switch toggle(String name,boolean on) {
         Switch sw=new Switch(this);sw.setChecked(on);sw.setContentDescription(name);
         sw.setShowText(false);sw.setMinHeight(dp(46));
-        sw.setTrackTintList(new android.content.res.ColorStateList(new int[][]{{android.R.attr.state_checked},{}},new int[]{0xff317765,0xff526071}));
-        sw.setThumbTintList(new android.content.res.ColorStateList(new int[][]{{android.R.attr.state_checked},{}},new int[]{MINT,0xffcad2df}));
+        sw.setTrackTintList(new android.content.res.ColorStateList(new int[][]{{android.R.attr.state_checked},{}},new int[]{0xff98dbc6,0xffbdcbd8}));
+        sw.setThumbTintList(new android.content.res.ColorStateList(new int[][]{{android.R.attr.state_checked},{}},new int[]{MINT,0xff718393}));
         return sw;
     }
     LinearLayout lane(String name,Switch sw,TextView config) {
@@ -154,11 +177,19 @@ public final class MainActivity extends Ui {
         ip.setText(!ready?"正在读取设置…":!paired?"扫码或输入电脑的局域网 IP 和端口":peer.address());
         transport.setText(on && live.rtt>=0?"往返 "+live.rtt+" ms":"局域网 / USB");
         connect.setText(paired?"更换电脑或地址":"配对电脑");
+        if(ready && (oldPairState==null || oldPairState!=paired)){paintButton(connect,paired?TEAL:MINT,paired?MINT:DEEP);oldPairState=paired;}
         connect.setVisibility(busy?View.GONE:View.VISIBLE);enable(connect,ready);
         enable(video,!busy && ready && haveCam);enable(audio,!busy && ready);
         enable(camConfig,!busy && ready && haveCam);enable(micConfig,!busy && ready);
+        camConfig.setVisibility(busy?View.GONE:View.VISIBLE);micConfig.setVisibility(busy?View.GONE:View.VISIBLE);
+        boolean zoomable=on && s.video && haveCam && catalog.pick(s.camera).maxZoom>catalog.pick(s.camera).minZoom;
+        liveZoom.setVisibility(zoomable?View.VISIBLE:View.GONE);
+        if(zoomable && !zoomId.equals(s.camera)){
+            liveZoom.removeAllViews();zoomId=s.camera;
+            add(liveZoom,zoomControl(catalog.pick(s.camera)),0);
+        }
         String name=haveCam?(catalog.pick(s.camera).front?"前置":"后置"):"";
-        camDetails.setText(!haveCam?"无可用相机":on && s.video?live.videoInfo:
+        camDetails.setText(!haveCam?"无可用相机":on && s.video?name+"  ·  "+live.videoInfo:
                 name+"  ·  "+s.sizeLabel()+"  ·  "+s.fps+" fps");
         micDetails.setText(on && s.audio?(live.muted && live.audioEnabled?"已静音":live.micInfo):audioSummary());
         meter.setVisibility(s.audio?View.VISIBLE:View.GONE);
@@ -171,9 +202,11 @@ public final class MainActivity extends Ui {
         if(!start.getText().toString().equals(text)){
             start.setText(text);paintButton(start,busy?ALERT:MINT,busy?RED:DEEP);
         }
+        start.setVisibility(paired || busy?View.VISIBLE:View.GONE);
         enable(start,ready && !starting && (busy || !paired || s.video || s.audio));
         String error=!localMessage.isEmpty()?localMessage:LinkService.last;
-        notice.setText(busy?(s.video && s.retry?"意外掉线仅重连相机，麦克风保持关闭":"停止后需主动重新连接"):
+        String warn=running?live.zoomWarning:"";
+        notice.setText(!warn.isEmpty()?warn:busy?(s.video && s.retry?"意外掉线仅重连相机，麦克风保持关闭":"停止后需主动重新连接"):
             !error.isEmpty()?error:!s.video && !s.audio?"请至少开启一项传输内容":"");
         notice.setTextColor(busy || error.isEmpty()?SUB:RED);
         notice.setVisibility(notice.length()==0?View.GONE:View.VISIBLE);
@@ -259,6 +292,7 @@ public final class MainActivity extends Ui {
         pairDialog=modal("配对电脑",body);
         pairDialog.setOnDismissListener(d->ticket.incrementAndGet());
         submit.setOnClickListener(v->{
+            getSystemService(android.view.inputmethod.InputMethodManager.class).hideSoftInputFromWindow(addr.getWindowToken(),0);
             String ip=addr.getText().toString().trim();
             int number;
             try{number=Integer.parseInt(port.getText().toString().trim());}catch(Exception bad){number=0;}
@@ -360,6 +394,53 @@ public final class MainActivity extends Ui {
         sw.setOnCheckedChangeListener((v,value)->{change.accept(value);changed();});
         t.setOnClickListener(v->sw.toggle());add(b,r,6);
     }
+    String factor(float value){
+        return String.format(Locale.US,"%.2f",value).replaceAll("0+$","").replaceAll("\\.$","")+"×";
+    }
+    LinearLayout zoomControl(CameraCatalog.Lens lens) {
+        LinearLayout wrap=col(), header=row();
+        TextView level=label("变焦   "+factor(s.zoom),15,INK,true);
+        expand(header,level,1,0);
+        TextView range=sub(factor(lens.minZoom)+" – "+factor(lens.maxZoom));
+        header.addView(range);
+        add(wrap,header,2);
+        SeekBar seek=new SeekBar(this);
+        seek.setMax(800);seek.setMinHeight(dp(42));
+        double ratio=lens.maxZoom/lens.minZoom;
+        seek.setProgress((int)Math.round(Math.log(s.zoom/lens.minZoom)/Math.log(ratio)*800));
+        Runnable apply=()->{
+            level.setText("变焦   "+factor(s.zoom));
+            LinkService cur=LinkService.current;
+            if(cur!=null)cur.zoom(s.zoom);
+        };
+        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onStartTrackingTouch(SeekBar v){}
+            public void onStopTrackingTouch(SeekBar v){s.save(MainActivity.this);}
+            public void onProgressChanged(SeekBar v,int p,boolean user){
+                if(!user)return;
+                s.zoom=lens.clampZoom((float)(lens.minZoom*Math.pow(ratio,p/800.0)));
+                if(Math.abs(s.zoom-1)<.02f)s.zoom=1f;
+                apply.run();
+            }
+        });
+        add(wrap,seek,0);
+        LinearLayout keys=row();
+        LinkedHashSet<Float> values=new LinkedHashSet<>();
+        if(lens.minZoom<.99f)values.add(lens.minZoom);
+        values.add(1f);
+        if(lens.maxZoom>=2f) values.add(2f);
+        if(lens.maxZoom>2.1f || lens.maxZoom<2f)values.add(lens.maxZoom);
+        for(float value:values){
+            TextView item=button(factor(value),TEAL,MINT,()->{
+                s.zoom=value;s.save(this);
+                seek.setProgress((int)Math.round(Math.log(value/lens.minZoom)/Math.log(ratio)*800));
+                apply.run();
+            });
+            item.setTextSize(13);item.setMinHeight(dp(38));item.setPadding(dp(3),0,dp(3),0);
+            expand(keys,item,1,keys.getChildCount()==0?0:6);
+        }
+        add(wrap,keys,0);return wrap;
+    }
     void cameraOptions(){
         if(catalog==null || catalog.lenses.isEmpty())return;
         LinearLayout b=col();
@@ -379,7 +460,8 @@ public final class MainActivity extends Ui {
             String[] list=new String[catalog.lenses.size()];
             for(int i=0;i<list.length;i++)list[i]=catalog.lenses.get(i).title;
             choose("选择镜头",list,catalog.lenses.indexOf(catalog.pick(s.camera)),i->{
-                s.camera=catalog.lenses.get(i).id;refresh.run();
+                s.select(this,catalog.lenses.get(i));
+                cameraDialog.dismiss();cameraOptions();
             });
         });
         size.setOnClickListener(v->{
@@ -402,10 +484,12 @@ public final class MainActivity extends Ui {
             choose("目标码率",list,Arrays.binarySearch(rates,s.mbps),i->{s.mbps=rates[i];refresh.run();});
         });
         rotate.setOnClickListener(v->choose("输出方向",angles,s.rotation+1,i->{s.rotation=i-1;refresh.run();}));
+        CameraCatalog.Lens selectedLens=catalog.pick(s.camera);
+        if(selectedLens.maxZoom>selectedLens.minZoom)add(b,zoomControl(selectedLens),10);
         checkbox(b,"水平镜像",s.mirror,on->s.mirror=on);
         checkbox(b,"意外断线后重连相机",s.retry,on->s.retry=on);
         add(b,sub("选项取决于镜头和编码器。实际帧率受光线、温度和连接质量影响。"),10);
-        AlertDialog d=modal("摄像头设置",b);
+        AlertDialog d=modal("摄像头设置",b);cameraDialog=d;
         add(b,button("完成",MINT,DEEP,d::dismiss),17);
     }
     void audioOptions(){
@@ -426,12 +510,23 @@ public final class MainActivity extends Ui {
         LinkService live=LinkService.current;
         if(live==null || !live.live)return;
         LinearLayout b=col();
+        LinearLayout viewArea=wide?row():col();
+        LinearLayout tools=col();
+        if(wide)tools.setPadding(dp(16),0,0,0);
         TextureView texture=new TextureView(this);
         int width=Math.min(getResources().getDisplayMetrics().widthPixels-dp(74),dp(450));
-        int height=Math.min((int)(getResources().getDisplayMetrics().heightPixels*.6), (int)(width*1.5f));
-        b.addView(texture,new LinearLayout.LayoutParams(-1,height));
+        int height=Math.min((int)(getResources().getDisplayMetrics().heightPixels*(wide?.69:.46)), (int)(width*1.5f));
+        if(wide){
+            viewArea.addView(texture,new LinearLayout.LayoutParams(0,height,1.42f));
+            expand(viewArea,tools,1f,0);
+        }else{
+            viewArea.addView(texture,new LinearLayout.LayoutParams(-1,height));add(viewArea,tools,0);
+        }
+        add(b,viewArea,0);
         TextView msg=sub("取景仅在此处显示，关闭后释放预览资源。");
-        add(b,msg,12);
+        if(!wide)add(tools,msg,12);
+        CameraCatalog.Lens lens=catalog.pick(s.camera);
+        if(lens!=null && lens.maxZoom>lens.minZoom)add(tools,zoomControl(lens),wide?3:12);
         final Surface[] surface=new Surface[1];
         texture.setSurfaceTextureListener(new TextureView.SurfaceTextureListener(){
             int lastAngle=-1;
@@ -455,9 +550,15 @@ public final class MainActivity extends Ui {
             }
             public void onSurfaceTextureUpdated(SurfaceTexture st){fit();}
         });
-        previewDialog=modal("手机取景",b);
-        previewDialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        add(b,button("关闭取景",TEAL,MINT,previewDialog::dismiss),14);
-        previewDialog.setOnDismissListener(d->{live.preview(null);previewDialog=null;});
+        b.setPadding(dp(16),dp(16),dp(16),dp(16));b.setBackground(box(PANEL,22));
+        ScrollView scroll=new ScrollView(this);scroll.addView(b);
+        previewDialog=new AlertDialog.Builder(this).setView(scroll).create();
+        Window win=previewDialog.getWindow();
+        win.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        win.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        add(tools,button("关闭取景",TEAL,MINT,previewDialog::dismiss),14);
+        previewDialog.show();
+        win.setLayout(Math.min(getResources().getDisplayMetrics().widthPixels-dp(30),dp(wide?950:510)),-2);
+        previewDialog.setOnDismissListener(d->{live.preview(null);previewDialog=null;zoomId="";});
     }
 }

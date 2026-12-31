@@ -18,7 +18,7 @@ public final class LinkService extends Service {
     static volatile LinkService current;
     static volatile String last="";
     volatile boolean quitting,live,muted,audioEnabled;
-    volatile String message="正在连接",micInfo="",videoInfo="";
+    volatile String message="正在连接",micInfo="",videoInfo="",zoomWarning="";
     volatile int rtt=-1,fps,rotation,peakL,peakR;
     volatile long bytes;
     private volatile Session session;
@@ -93,6 +93,11 @@ public final class LinkService extends Service {
         Session s=session;
         if(s!=null && yes)s.flushAudio();
         notifyState();
+    }
+    void zoom(float value) {
+        cfg.zoom=value;zoomWarning="";
+        Session s=session;
+        if(s!=null && s.cam!=null)s.cam.zoom(value);
     }
     void preview(Surface surface) {
         Session s=session;
@@ -180,6 +185,7 @@ public final class LinkService extends Service {
         }
         public void error(String text){if(!closed){failure=text;abort();}}
         public void status(String text){if(!closed)micInfo=text;}
+        public void zoomError(){if(!closed)zoomWarning="当前镜头或高速模式不支持此倍率";}
         void flushAudio() {
             synchronized(pending) {
                 pending.removeIf(p->p.type==2);

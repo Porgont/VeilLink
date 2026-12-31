@@ -66,7 +66,17 @@ public final class ScanActivity extends Activity implements TextureView.SurfaceT
             p.setPreviewSize(sz.width,sz.height);p.setPreviewFormat(ImageFormat.NV21);
             if(p.getSupportedFocusModes().contains(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE))
                 p.setFocusMode(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE);
-            camera.setParameters(p);camera.setDisplayOrientation(info.orientation);
+            int degrees=getWindowManager().getDefaultDisplay().getRotation()*90;
+            int rotation=info.facing==Camera.CameraInfo.CAMERA_FACING_BACK?
+                    (info.orientation-degrees+360)%360:(360-(info.orientation+degrees)%360)%360;
+            camera.setParameters(p);camera.setDisplayOrientation(rotation);
+            int w=texture.getWidth(),h=texture.getHeight();
+            if(w>0 && h>0){
+                float ar=(rotation%180==0)?sz.width/(float)sz.height:sz.height/(float)sz.width;
+                float scale=ar*h/w;
+                Matrix m=new Matrix();
+                m.setScale(Math.max(1f,scale),Math.max(1f,1/scale),w/2f,h/2f);texture.setTransform(m);
+            }
             camera.setPreviewTexture(s);
             camera.setPreviewCallback((data,c)->read(data,sz.width,sz.height));
             camera.startPreview();

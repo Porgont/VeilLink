@@ -4,6 +4,8 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.SurfaceTexture;
 import android.hardware.camera2.*;
+import android.hardware.camera2.params.OutputConfiguration;
+import android.hardware.camera2.params.SessionConfiguration;
 import android.media.*;
 import android.os.*;
 import android.util.Size;
@@ -19,6 +21,7 @@ final class CameraSource implements AutoCloseable {
     interface Sink {
         void frame(byte[] data,int flags,long pts,int w,int h,int fps);
         void error(String message);
+        void zoomError();
     }
     final Context context;
     final Settings cfg;
@@ -35,13 +38,33 @@ final class CameraSource implements AutoCloseable {
     volatile boolean stopped;
     private final AtomicBoolean failed=new AtomicBoolean();
     private volatile boolean forceKey;
+    private CaptureRequest.Builder request;
+    private volatile float desiredZoom;
+    private final Runnable reframe=this::applyZoom;
+    private void applyZoom(){
+        if(stopped || request==null || session==null)return;
+        try {
+            lens.applyZoom(request,desiredZoom);
+            repeat();
+        } catch(Exception unsupported){sink.zoomError();}
+    }
     private final WindowManager windows;
     final LocalPreview preview=new LocalPreview();
     CameraSource(Context c,Settings s,Sink sink) {
-        context=c; cfg=s; this.sink=sink;
+        context=c; cfg=s; this.sink=sink;desiredZoom=s.zoom;
         windows=c.getSystemService(WindowManager.class);
     }
     void requestKey(){forceKey=true;}
+    void zoom(float value) {
+        desiredZoom=value;
+        if(camera!=null) { camera.removeCallbacks(reframe); camera.postDelayed(reframe,24); }
+    }
+    private void repeat() throws CameraAccessException {
+        if(mode.high) {
+            CameraConstrainedHighSpeedCaptureSession fast=(CameraConstrainedHighSpeedCaptureSession)session;
+            session.setRepeatingBurst(fast.createHighSpeedRequestList(request.build()),null,camera);
+        } else session.setRepeatingRequest(request.build(),null,camera);
+    }
     void start() {
         thread.start();
         camera=new Handler(thread.getLooper());
@@ -83,7 +106,7 @@ final class CameraSource implements AutoCloseable {
             encoder.start();
             drain=new Thread(this::pump,"VeilLink AVC");drain.start();
             if(stopped)return;
-            context.getSystemService(CameraManager.class).openCamera(lens.id,new CameraDevice.StateCallback(){
+            context.getSystemService(CameraManager.class).openCamera(lens.openId,new CameraDevice.StateCallback(){
                 public void onOpened(CameraDevice d){
                     if(stopped){d.close();return;}
                     device=d;configure();
@@ -106,15 +129,19 @@ final class CameraSource implements AutoCloseable {
                         b.addTarget(input);
                         b.set(CaptureRequest.CONTROL_MODE,CaptureRequest.CONTROL_MODE_AUTO);
                         b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,mode.ae);
-                        if(mode.high) {
-                            CameraConstrainedHighSpeedCaptureSession fast=(CameraConstrainedHighSpeedCaptureSession)s;
-                            s.setRepeatingBurst(fast.createHighSpeedRequestList(b.build()),null,camera);
-                        } else s.setRepeatingRequest(b.build(),null,camera);
+                        request=b;
+                        if(desiredZoom!=1f)lens.applyZoom(b,desiredZoom);
+                        repeat();
                     } catch(Exception unsupported){fail("无法启动当前帧率，请切到其他档位");}
                 }
                 public void onConfigureFailed(CameraCaptureSession s){s.close();fail("该镜头无法输出此规格");}
             };
-            if(mode.high) device.createConstrainedHighSpeedCaptureSession(surfaces,state,camera);
+            if(lens.physical!=null) {
+                OutputConfiguration output=new OutputConfiguration(input);
+                output.setPhysicalCameraId(lens.physical);
+                device.createCaptureSession(new SessionConfiguration(SessionConfiguration.SESSION_REGULAR,
+                    Collections.singletonList(output),command->camera.post(command),state));
+            }else if(mode.high) device.createConstrainedHighSpeedCaptureSession(surfaces,state,camera);
             else device.createCaptureSession(surfaces,state,camera);
         } catch(Exception err) {fail("相机配置失败，请更换镜头或分辨率");}
     }

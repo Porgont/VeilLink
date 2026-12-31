@@ -6,10 +6,10 @@ using System.Windows.Forms;
 namespace VeilLink {
     internal static class PaintKit {
         internal static Color C(int hex){return Color.FromArgb(unchecked((int)0xFF000000)|hex);}
-        internal static readonly Color Ink=C(0xF2F6FB),Muted=C(0xA4B1C4),Dim=C(0x8594A9),
-            Base=C(0x0D1118),Panel=C(0x181F2A),Soft=C(0x242F40),Line=C(0x2B3646),
-            Mint=C(0x6CE5BC),Deep=C(0x0F2821),Teal=C(0x193A33),Red=C(0xFF9A9D),
-            DarkRed=C(0x41272F),Gold=C(0xF7C977);
+        internal static readonly Color Ink=C(0x122539),Muted=C(0x526379),Dim=C(0x586C82),
+            Base=C(0xF3F6F9),Panel=C(0xFFFFFF),Soft=C(0xEBF0F5),Line=C(0xE1E8EE),
+            Mint=C(0x00795F),Deep=C(0xFFFFFF),Teal=C(0xDEF4EC),Red=C(0xB1283B),
+            DarkRed=C(0xFFE4E8),Gold=C(0x915916);
         internal static GraphicsPath Round(RectangleF r,float radius){
             var path=new GraphicsPath();
             float d=Math.Max(1,Math.Min(radius*2,Math.Min(r.Width,r.Height)));
@@ -51,7 +51,7 @@ namespace VeilLink {
         protected override void OnPaint(PaintEventArgs e){
             var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;
             g.Clear(BackColor);
-            var c=held?ControlPaint.Dark(Background,.12f):hover && Enabled?ControlPaint.Light(Background,.13f):Background;
+            var c=held?ControlPaint.Dark(Background,.12f):hover && Enabled?(Background==PaintKit.Mint?PaintKit.C(0x00664F):ControlPaint.Dark(Background,.04f)):Background;
             PaintKit.Fill(g,c,new RectangleF(0,0,Width-1,Height-1),Roundness);
             PaintKit.Text(g,Text,Font,Enabled?Label:PaintKit.Dim,ClientRectangle,false,true);
             if(Focused && ShowFocusCues)ControlPaint.DrawFocusRectangle(g,new Rectangle(5,5,Width-10,Height-10));
@@ -73,7 +73,7 @@ namespace VeilLink {
             sc=Math.Max(.6f,sc);
             ClientSize=new Size(Px(w),Px(h));
             Font=PaintKit.Face(14*sc);
-            int dark=1;
+            int dark=0;
             try{Platform.DwmSetWindowAttribute(Handle,20,ref dark,4);}catch{}
         }
         protected ActionButton ButtonAt(string text,int x,int y,int w,int h,Color bg,Color ink,Action action,bool card=false) {
