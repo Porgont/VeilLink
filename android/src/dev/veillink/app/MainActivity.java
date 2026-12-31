@@ -33,6 +33,7 @@ public final class MainActivity extends Ui {
     boolean running,ready,starting,wasConnected;
     Boolean oldPairState;
     AlertDialog pairDialog,previewDialog;
+    volatile Peer.Link pairingLink;
     String localMessage="";
     private static final int PERMISSIONS=11,CAMERA_SCAN=12,SCAN=13;
     @Override protected void onCreate(Bundle b) {
@@ -126,7 +127,13 @@ public final class MainActivity extends Ui {
         preview=button("手机取景",SOFT,INK,this::showPreview);
         mute=button("静音",SOFT,INK,()->{
             LinkService active=LinkService.current;
-            if(active!=null)active.setMuted(!active.muted);
+            if(active!=null){
+                if(active.audioEnabled)active.setMuted(!active.muted);
+                else if(s.audio)new AlertDialog.Builder(this).setTitle("重新开启麦克风？")
+                    .setMessage("将重建音视频连接，画面会短暂变黑。")
+                    .setPositiveButton("开启",(d,w)->active.resumeMicrophone())
+                    .setNegativeButton("取消",null).show();
+            }
         });
         expand(liveActions,preview,1,0);expand(liveActions,mute,1,9);
         add(leftSide,liveActions,12);
@@ -196,8 +203,8 @@ public final class MainActivity extends Ui {
         meter.update(on?live.peakL:0,on?live.peakR:0);
         liveActions.setVisibility(on?View.VISIBLE:View.GONE);
         preview.setVisibility(on && s.video?View.VISIBLE:View.GONE);
-        mute.setVisibility(on && live.audioEnabled?View.VISIBLE:View.GONE);
-        mute.setText(on && live.muted?"解除静音":"静音");
+        mute.setVisibility(on && s.audio?View.VISIBLE:View.GONE);
+        mute.setText(on && !live.audioEnabled?"重新开麦":on && live.muted?"解除静音":"静音");
         String text=busy?"停止传输":!paired?"连接电脑":s.video&&s.audio?"开始音视频传输":s.audio?"开始传输声音":"开始传输画面";
         if(!start.getText().toString().equals(text)){
             start.setText(text);paintButton(start,busy?ALERT:MINT,busy?RED:DEEP);
@@ -290,7 +297,11 @@ public final class MainActivity extends Ui {
         }),1,0);
         expand(bottom,button("取消",PANEL,SUB,()->pairDialog.dismiss()),1,0);add(body,bottom,0);
         pairDialog=modal("配对电脑",body);
-        pairDialog.setOnDismissListener(d->ticket.incrementAndGet());
+        pairDialog.setOnDismissListener(d->{
+            ticket.incrementAndGet();
+            Peer.Link link=pairingLink;pairingLink=null;
+            if(link!=null)new Thread(link::close,"VeilLink cancel").start();
+        });
         submit.setOnClickListener(v->{
             getSystemService(android.view.inputmethod.InputMethodManager.class).hideSoftInputFromWindow(addr.getWindowToken(),0);
             String ip=addr.getText().toString().trim();
@@ -304,7 +315,10 @@ public final class MainActivity extends Ui {
             feedback.setTextColor(SUB);feedback.setTextSize(13);feedback.setText("正在连接电脑…");
             new Thread(()->{
                 try {
-                    Peer result=Peer.request(ip,selected,code->runOnUiThread(()->{
+                    Peer result=Peer.request(ip,selected,wire->{
+                        if(ticket.get()!=request)wire.close();
+                        else pairingLink=wire;
+                    },code->runOnUiThread(()->{
                         if(ticket.get()!=request)return;
                         feedback.setTextSize(16);feedback.setTextColor(MINT);
                         feedback.setText("在电脑上确认两端配对码一致\n\n"+code);

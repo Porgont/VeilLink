@@ -6,8 +6,8 @@
 // A single producer, many capture programs. Readers never wait on a dead process.
 // Use the same offsets in the 32 and 64 bit DLLs. Pixel layout is tightly packed I420.
 namespace veil {
-constexpr wchar_t busName[] = L"Local\\VeilLink.Camera.v1.64b03d7e";
-constexpr uint32_t version = 0x564C0001;
+constexpr wchar_t busName[] = L"Local\\VeilLink.Camera.v2.64b03d7e";
+constexpr uint32_t version = 0x564C0002;
 constexpr uint32_t maxArea = 4096u * 2304;
 constexpr uint32_t expiryMs = 500;
 inline bool dimensions(uint32_t w, uint32_t h) {
@@ -18,6 +18,7 @@ struct alignas(64) Bus {
     volatile LONG seq;
     uint32_t tag, tick, w, h, fps, enabled, reserved[9];
     uint8_t planes[maxArea * 3 / 2];
+    wchar_t allowed[1024];
     void begin() { InterlockedIncrement(&seq); }
     void end() { InterlockedIncrement(&seq); }
     void clear() {

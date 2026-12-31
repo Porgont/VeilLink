@@ -10,6 +10,7 @@
 #include <mutex>
 #include <vector>
 #include <memory>
+#include <string>
 
 using Microsoft::WRL::ComPtr;
 using namespace veil;
@@ -20,6 +21,15 @@ namespace {
 Mapping output;
 std::mutex publication;
 LONG generation = 0;
+std::wstring allowed;
+void updateScope() {
+    if(!output.bus)return;
+    auto& b=*output.bus;
+    b.begin();
+    b.enabled=0;b.tick=0;
+    wcscpy_s(b.allowed,allowed.c_str());
+    b.end();
+}
 
 struct Decoder {
     UINT32 w=0,h=0,fps=0,codedW=0,codedH=0;
@@ -154,7 +164,15 @@ std::unique_ptr<Decoder> decoder;
 API HRESULT vl_start() {
     std::lock_guard lock(publication);
     if(!output.open(true)) return E_ACCESSDENIED;
+    updateScope();
     return MFStartup(MF_VERSION, MFSTARTUP_LITE);
+}
+API HRESULT vl_target(const wchar_t* path) {
+    if(!path || wcslen(path)>=1024)return E_INVALIDARG;
+    std::lock_guard lock(publication);
+    allowed=path;
+    updateScope();
+    return S_OK;
 }
 API LONG vl_black() {
     std::lock_guard lock(publication);

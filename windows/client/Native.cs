@@ -7,6 +7,8 @@ namespace VeilLink {
         const string Dll = "VeilCore.dll";
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int vl_start();
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int vl_black();
+        [DllImport(Dll, CharSet=CharSet.Unicode, ExactSpelling=true,CallingConvention=CallingConvention.Cdecl)]
+        internal static extern int vl_target(string allowedProgram);
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern void vl_reset_decoder();
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern void vl_stop();
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int vl_video(

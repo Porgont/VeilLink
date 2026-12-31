@@ -20,6 +20,7 @@ namespace VeilLink {
         NotifyIcon tray;
         readonly Timer timer=new Timer();
         bool exiting,camInstalled,hotCut,hotMute,shut,locked;
+        internal bool MuteShortcut { get {return hotMute;} }
         int received;
         long prev;
         double fps,left,right;
@@ -31,6 +32,9 @@ namespace VeilLink {
             media.Muted=prefs.Text("muted")=="yes";
             locked=prefs.Text("locked")=="yes";
             ReloadAudio();
+            if(Native.vl_target(prefs.Text("target"))<0) {
+                locked=true;Native.vl_target("*");
+            }
             Start(prefs.Number("port",Pairing.DefaultPort,1024,65535));
             settings=ButtonAt("设置",397,18,83,37,Soft,Ink,OpenSettings);
             pairButton=ButtonAt("配对手机",344,103,116,44,Mint,Deep,OpenPair,true);
@@ -39,7 +43,7 @@ namespace VeilLink {
             panic=ButtonAt("紧急切断",24,519,456,52,DarkRed,Red,ToggleLock);
             panic.Font=Face(15*sc,true);
             if(!sandbox){
-                hotCut=Platform.RegisterHotKey(Handle,41,0x4006,(uint)Keys.F12);
+                hotCut=Platform.RegisterHotKey(Handle,41,0x4006,(uint)Keys.F10);
                 hotMute=Platform.RegisterHotKey(Handle,42,0x4006,(uint)Keys.F11);
                 var menu=new ContextMenuStrip();
                 menu.Items.Add("打开 VeilLink",null,(s,e)=>Restore());
@@ -140,7 +144,7 @@ namespace VeilLink {
             pairButton.Background=pairButton.Enabled?Mint:Soft;
             pairButton.Label=pairButton.Enabled?Deep:Dim;
             panic.Background=locked?Teal:DarkRed;panic.Label=locked?Mint:Red;
-            panic.Text=locked?"已切断  ·  手动解锁":"紧急切断"+(hotCut?"       Ctrl + Shift + F12":"");
+            panic.Text=locked?"已切断  ·  手动解锁":"紧急切断"+(hotCut?"       Ctrl + Shift + F10":"");
             if(tray!=null) tray.Text="VeilLink  ·  "+(locked?"已锁定":connected?"传输中":"等待连接");
             if(Visible){Invalidate();timer.Interval=media.Hearing?80:300;}else timer.Interval=900;
         }
@@ -158,7 +162,8 @@ namespace VeilLink {
             bool video=media.Seeing && !locked,audio=media.Hearing && !locked && !media.Muted;
             g.DrawIcon(Icon,R(24,17,39,39));
             T(g,"VeilLink",73,13,166,44,24,Ink,true,false,false,true);
-            T(g,"本地传输",244,18,135,36,13,Dim,false,true);
+            bool confined=prefs.Text("target")!="";
+            T(g,confined?"已限定面捕程序":"本地传输",226,18,153,36,13,confined?Mint:Dim,false,true);
             Box(g,PaintKit.Panel,24,73,456,145);
             Color state=locked?Red:connected?Mint:host==null?Gold:Muted;
             Box(g,state,44,100,9,9,5);
@@ -188,7 +193,7 @@ namespace VeilLink {
                 (media.Device==""?"  ·  仅电平":""):"等待音频输入";
             T(g,label,44,408,293,27,13,Muted);
             Meter(g,449,"L",left);Meter(g,471,"R",right);
-            T(g,"关闭窗口后驻留托盘，右键托盘图标可退出",24,579,456,28,12,Dim,false,false,true);
+            T(g,!hotCut && !sandbox?"切断热键被占用，请使用上方按钮或托盘菜单":"关闭窗口后驻留托盘，右键托盘图标可退出",24,579,456,28,12,!hotCut && !sandbox?Gold:Dim,false,false,true);
         }
         protected override void Dispose(bool disposing){
             if(disposing && !shut){

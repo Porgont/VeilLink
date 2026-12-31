@@ -100,8 +100,9 @@ namespace VeilLink {
         readonly ComboBox cable;
         readonly NumericUpDown gain,delay,port;
         List<string> ids;
+        string target="";
         readonly ActionButton camera,revoke;
-        internal OptionsWindow(Dashboard owner):base("VeilLink   ·   设置",504,617) {
+        internal OptionsWindow(Dashboard owner):base("VeilLink   ·   设置",504,733) {
             dash=owner;ShowInTaskbar=false;MinimizeBox=false;StartPosition=FormStartPosition.CenterParent;
             cable=Choice(43,105,313);
             ButtonAt("刷新",365,101,96,40,Soft,Ink,RefreshCables,true);
@@ -120,8 +121,22 @@ namespace VeilLink {
                 if(!Confirm("立即锁定并撤销所有手机的配对？\n之后需要使用新配对码。"))return;
                 dash.Revoke();Close();
             },true);
-            ButtonAt("取消",24,545,132,48,Soft,Ink,Close);
-            ButtonAt("保存设置",168,545,312,48,Mint,Deep,Save);
+            target=dash.prefs.Text("target");
+            ButtonAt("指定面捕程序",42,532,203,39,Teal,Mint,()=>{
+                using(var picker=new OpenFileDialog{Title="选择实际读取摄像头的程序",Filter="Windows 应用程序 (*.exe)|*.exe",
+                        CheckFileExists=true,Multiselect=false,RestoreDirectory=true}) {
+                    if(picker.ShowDialog(this)==DialogResult.OK) {
+                        target=Path.GetFullPath(picker.FileName);Invalidate();
+                    }
+                }
+            },true);
+            ButtonAt("解除限制",257,532,204,39,Soft,Ink,()=>{
+                if(target!="" && Confirm("解除后，其他应用也能从虚拟相机读取真人视频。确认解除？")){
+                    target="";Invalidate();
+                }
+            },true);
+            ButtonAt("取消",24,661,132,48,Soft,Ink,Close);
+            ButtonAt("保存设置",168,661,312,48,Mint,Deep,Save);
             RefreshCables();CameraLabel();
         }
         void CameraLabel() {
@@ -145,6 +160,7 @@ namespace VeilLink {
             Invalidate();
         }
         void Save(){
+            if(target.Length>=1024){Explain("程序路径过长，请选择较短的路径。");return;}
             int n=(int)port.Value;
             if((n!=dash.pair.Port || dash.host==null) && !(dash.host?.Connected??false)) {
                 int last=dash.pair.Port;
@@ -153,6 +169,10 @@ namespace VeilLink {
                     dash.Start(last);
                     Explain("端口无法使用，请换一个端口。");return;
                 }
+            }
+            if(target!=dash.prefs.Text("target")) {
+                if(Native.vl_target(target)<0) {Explain("无法应用程序限制。");return;}
+                dash.prefs.Put("target",target);
             }
             string dest=ids[Math.Max(0,cable.SelectedIndex)];
             dash.prefs.Put("device",dest);dash.media.Select(dest=="off"?"":dest);
@@ -175,8 +195,11 @@ namespace VeilLink {
             T(g,"本地端口",43,332,109,31,15,Ink,true);
             T(g,dash.host!=null && dash.host.Connected?"停止传输后可改":"修改后请同步更新手机",156,332,205,31,12,Dim);
             T(g,"虚拟摄像头  ·  仅当前 Windows 用户",43,372,421,28,13,Muted);
-            T(g,"直播只采集模型输出，勿添加真人相机。",24,488,456,27,13,Gold,false,false,true);
-            T(g,"VeilLink 0.1.0    ·    Ctrl + Shift + F11  静音",24,511,456,24,12,Dim,false,false,true);
+            Box(g,PaintKit.Panel,24,485,456,105);
+            T(g,"相机防误播",43,493,128,30,15,Ink,true);
+            T(g,target==""?"所有应用可读取":"仅 "+Path.GetFileName(target)+" 可读",176,493,284,30,13,target==""?Gold:Mint,false,true);
+            T(g,"已限定时其他程序读到黑屏。直播仍应只采集模型输出。",24,604,456,27,13,Gold,false,false,true);
+            T(g,"VeilLink 0.1.0    ·    "+(dash.MuteShortcut?"Ctrl + Shift + F11  静音":"静音热键未注册"),24,627,456,24,12,Dim,false,false,true);
         }
     }
 }

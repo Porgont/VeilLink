@@ -98,7 +98,7 @@ namespace VeilLink {
         }
         // Manual pairing is only possible while the user has the pairing panel
         // open. Verify this code on both displays before releasing the credential.
-        void Pair(SslStream tls,byte[] hello,string ip) {
+        void Pair(SslStream tls,byte[] hello,string ip,Socket peerSocket) {
             string code;
             using(var hash=System.Security.Cryptography.SHA256.Create()) {
                 var der=pairing.Cert.RawData;
@@ -120,7 +120,12 @@ namespace VeilLink {
             if(!canPair){tls.WriteByte(0xB2);return;}
             try {
                 tls.WriteByte(0xB0);
-                bool answered=decision.Wait(60000);
+                bool answered=false;
+                long until=EnvironmentTick.Now+60000;
+                while(EnvironmentTick.Now<until) {
+                    if(decision.Wait(180)){answered=true;break;}
+                    if(peerSocket.Poll(0,SelectMode.SelectRead))return;
+                }
                 bool accepted=false;
                 lock(gate) {
                     accepted=answered && approved && !done && !Locked && PairingPage && active==null && PendingCode==code;
@@ -151,7 +156,7 @@ namespace VeilLink {
                     var hello=new byte[Pairing.TokenSize+5];
                     Packet.ReadExact(tls,hello);
                     if(hello[0]=='V' && hello[1]=='L' && hello[2]=='P' && hello[3]=='1') {
-                        Pair(tls,hello,ip);return;
+                        Pair(tls,hello,ip,c.Client);return;
                     }
                     var lanes=hello[hello.Length-1];
                     if(!pairing.Matches(hello) || lanes<1 || lanes>3) {tls.WriteByte(0xA0);return;}

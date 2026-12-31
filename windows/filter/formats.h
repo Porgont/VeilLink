@@ -105,6 +105,13 @@ inline std::vector<Format> available(Format first) {
 
 class FrameReader {
     Mapping map;
+    wchar_t process[1024]{};
+    bool allowed(const Bus& b) const {
+        if(!b.allowed[0])return true;
+        auto n=wcsnlen_s(b.allowed,1024);
+        return n>0 && n<1024 && process[0] &&
+          CompareStringOrdinal(b.allowed,(int)n,process,-1,TRUE)==CSTR_EQUAL;
+    }
     std::vector<BYTE> copy, fit;
     ULONGLONG nextTry=0;
     void black(BYTE* dest,const Format& f) {
@@ -123,7 +130,7 @@ class FrameReader {
             seq=b.seq; MemoryBarrier();
             if(seq&1) { Sleep(1); continue; }
             w=b.w; h=b.h;
-            if(b.tag!=version || !b.enabled || GetTickCount()-b.tick>expiryMs || !dimensions(w,h))
+            if(!allowed(b) || b.tag!=version || !b.enabled || GetTickCount()-b.tick>expiryMs || !dimensions(w,h))
                 return false;
             copy.resize(w*h*3/2);
             memcpy(copy.data(),b.planes,copy.size());
@@ -133,6 +140,10 @@ class FrameReader {
         return false;
     }
 public:
+    FrameReader() {
+        const DWORD size=GetModuleFileNameW(nullptr,process,1024);
+        if(!size || size>=1024)process[0]=0;
+    }
     Format preferred() {
         if(map.open(false)) {
             auto& b=*map.bus;
@@ -171,7 +182,7 @@ public:
         else
             rc=libyuv::I420ToNV12(y,f.w,u,f.w/2,v,f.w/2,dest,f.w,dest+n,f.w,f.w,f.h);
         MemoryBarrier();
-        if(rc || !map.bus->enabled || GetTickCount()-map.bus->tick>expiryMs) black(dest,f);
+        if(rc || !allowed(*map.bus) || !map.bus->enabled || GetTickCount()-map.bus->tick>expiryMs) black(dest,f);
     }
 };
 

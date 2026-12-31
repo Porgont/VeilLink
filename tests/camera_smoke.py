@@ -4,6 +4,7 @@ import subprocess as sp
 import time
 import sys
 import os
+import shutil
 import winreg
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
@@ -20,6 +21,7 @@ except FileNotFoundError:
     pass
 dll = c.WinDLL(str(BIN/"VeilCamera.dll"))
 core = c.CDLL(str(BIN/"VeilCore.dll"))
+core.vl_target.argtypes = [c.c_wchar_p]
 core.vl_video.argtypes = [c.c_char_p, c.c_int, c.c_int64] + [c.c_int] * 5
 c.windll.ole32.CoInitializeEx(None,0)
 
@@ -61,6 +63,18 @@ def check():
         print(pix, "decoder output",count,"red centre",reds,"/ 30")
         assert reds>=25
         assert (frames[-1,240,50,2] < 10) == (rotation==1)
+    for program, show in ((sys.executable,False),(shutil.which("ffmpeg"),True)):
+        assert core.vl_target(program)==0
+        core.vl_reset_decoder()
+        with ThreadPoolExecutor(1) as pool:
+            job = pool.submit(capture, 10)
+            for i in range(25):
+                d=units[i]
+                assert core.vl_video(d,len(d),i*33333,1280,720,30,8 if i%15==0 else 0,epoch)>=0
+                time.sleep(.03)
+            data=job.result()
+        assert bool(data.max()>100)==show
+        print('Process selection: FFmpeg', 'allowed' if show else 'blocked')
     time.sleep(.56)
     assert not np.any(capture(2))
     print("No traffic for 500 ms -> black")

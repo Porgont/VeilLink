@@ -126,8 +126,9 @@ final class Peer {
         } catch(Exception e) {l.close();throw e;}
     }
     interface Code {void show(String code);}
-    static Peer request(String ip,int port,Code show) throws Exception {
+    static Peer request(String ip,int port,java.util.function.Consumer<Link> onOpen,Code show) throws Exception {
         try(Link l=new Link(ip,port,null)) {
+            onOpen.accept(l);
             byte[] nonce=new byte[24];new SecureRandom().nextBytes(nonce);
             l.out.writeBytes("VLP1");l.out.write(nonce);l.out.writeByte(0);l.out.flush();
             if(l.in.readUnsignedByte()!=0xB0)throw new Denied("请先在电脑打开「配对手机」，并确认未在传输");

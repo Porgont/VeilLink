@@ -17,7 +17,7 @@ public final class LinkService extends Service {
     static final String CHANNEL="live";
     static volatile LinkService current;
     static volatile String last="";
-    volatile boolean quitting,live,muted,audioEnabled;
+    volatile boolean quitting,live,muted,audioEnabled,resumeRequested;
     volatile String message="正在连接",micInfo="",videoInfo="",zoomWarning="";
     volatile int rtt=-1,fps,rotation,peakL,peakR;
     volatile long bytes;
@@ -91,8 +91,18 @@ public final class LinkService extends Service {
         if(!audioEnabled)return;
         muted=yes;peakL=peakR=0;
         Session s=session;
-        if(s!=null && yes)s.flushAudio();
+        if(s!=null) {
+            if(yes)s.flushAudio();
+            new Thread(s::applyMicState,"VeilLink mic switch").start();
+        }
         notifyState();
+    }
+    // Only the visible activity may restart a microphone disabled by a disconnect.
+    void resumeMicrophone() {
+        Session s=session;
+        if(cfg.audio && !audioEnabled && live && s!=null && !quitting) {
+            resumeRequested=true;s.abort();
+        }
     }
     void zoom(float value) {
         cfg.zoom=value;zoomWarning="";
@@ -149,6 +159,12 @@ public final class LinkService extends Service {
                     session=null;
                 }
                 if(quitting)break;
+                if(resumeRequested && !fatal) {
+                    resumeRequested=false;
+                    message="正在恢复麦克风";notifyState();
+                    try{Thread.sleep(350);}catch(InterruptedException e){break;}
+                    audioEnabled=true;muted=false;attempts=0;continue;
+                }
                 if(fatal || !cfg.retry || !cfg.video || ++attempts>4) {last=problem;break;}
                 // Never resume recording automatically. Only the camera may retry.
                 audioEnabled=false;muted=true;
@@ -171,7 +187,7 @@ public final class LinkService extends Service {
         volatile boolean aborting;
         volatile long lastFrame=started,lastPong=started;
         Session(Peer.Link wire){this.wire=wire;}
-        void abort() {
+        synchronized void abort() {
             if(aborting)return;
             aborting=true;closed=true;
             synchronized(pending){pending.clear();pending.notifyAll();}
@@ -180,8 +196,16 @@ public final class LinkService extends Service {
         }
         void close() {
             abort();
-            if(mic!=null)mic.close();
+            applyMicState();
             if(cam!=null)cam.close();
+        }
+        synchronized void applyMicState() {
+            if(closed || muted || !audioEnabled) {
+                if(mic!=null){mic.close();mic=null;}
+            } else if(mic==null) {
+                micInfo="麦克风正在启动";
+                mic=new Microphone(LinkService.this,cfg,this);mic.start();
+            }
         }
         public void error(String text){if(!closed){failure=text;abort();}}
         public void status(String text){if(!closed)micInfo=text;}
@@ -237,7 +261,7 @@ public final class LinkService extends Service {
         }
         void transfer() throws Exception {
             if(cfg.video){cam=new CameraSource(LinkService.this,cfg,this);cam.start();}
-            if(audioEnabled){mic=new Microphone(LinkService.this,cfg,this);mic.start();}
+            applyMicState();
             new Thread(this::watch,"VeilLink heartbeat").start();
             long tick=started,heartbeat=0;
             int frames=0;
