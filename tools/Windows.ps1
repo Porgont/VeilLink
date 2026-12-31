@@ -16,7 +16,7 @@ if (!$ClientOnly) {
         $out = "$work/native-$arch"
         Invoke-Checked $cmake -S "$repo/windows" -B $out -G 'Visual Studio 17 2022' -A $arch "-DYUV_DIR=$yuv" "-DBIN_DIR=$bin"
         $target = if ($OnlyDependencies) { 'yuv' } else { 'ALL_BUILD' }
-        Invoke-Checked $cmake --build $out --config Release --target $target --parallel 4 -- /verbosity:minimal
+        Invoke-Checked $cmake --build $out --config Release --target $target --parallel 4
     }
 }
 if (!$OnlyDependencies) {
