@@ -90,7 +90,9 @@ class Ui extends Activity {
         Meter(Context c){super(c);setMinimumHeight((int)(18*c.getResources().getDisplayMetrics().density));}
         @Override protected void onMeasure(int w,int h){setMeasuredDimension(MeasureSpec.getSize(w),getMinimumHeight());}
         void update(int l,int r){
-            left=Math.max(left*.77f,scale(l));right=Math.max(right*.77f,scale(r));invalidate();
+            float a=Math.max(left*.77f,scale(l)),b=Math.max(right*.77f,scale(r));
+            if(a<.001f)a=0;if(b<.001f)b=0;
+            if(a!=left || b!=right){left=a;right=b;invalidate();}
         }
         float scale(int v){return v<=0?0:(float)Math.max(0,Math.min(1,1+Math.log10(v/32768.0)/3));}
         @Override protected void onDraw(Canvas c) {

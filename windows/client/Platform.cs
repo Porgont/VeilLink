@@ -62,6 +62,9 @@ namespace VeilLink {
             using(var one=new Mutex(true,@"Local\VeilLink.Client.64b03d7e",out bool first)) {
                 if(!first){MessageBox.Show("VeilLink 已在运行，请点击系统托盘中的绿色图标。","VeilLink");return;}
                 try {
+                    // Load native components inside this try block before worker threads start.
+                    // The dashboard opens the configured output only after loading preferences.
+                    if(Native.vl_target("*")<0)throw new InvalidOperationException();
                     Directory.CreateDirectory(Home);
                     using(var form=new Dashboard(Home))Application.Run(form);
                 }catch(Exception error){
@@ -90,10 +93,21 @@ namespace VeilLink {
             if(!int.TryParse(Text(k),out n))return def;
             return Math.Min(max,Math.Max(min,n));
         }
-        internal void Put(string k,object value){
-            values[k]=value.ToString().Replace("\r","").Replace("\n","");
-            try {File.WriteAllLines(file,values.Select(pair=>pair.Key+"="+pair.Value));}
-            catch(IOException){}catch(UnauthorizedAccessException){}
+        // Keep previously saved camera restrictions and locks intact on interruption.
+        internal bool Put(string k,object value){
+            string text=value.ToString().Replace("\r","").Replace("\n","");
+            string temp=file+"."+Guid.NewGuid().ToString("N")+".tmp";
+            try {
+                var lines=values.Where(p=>p.Key!=k).Select(p=>p.Key+"="+p.Value)
+                    .Concat(new[]{k+"="+text});
+                File.WriteAllLines(temp,lines);
+                if(File.Exists(file))File.Replace(temp,file,null);
+                else File.Move(temp,file);
+                values[k]=text;
+                return true;
+            }catch(IOException){}catch(UnauthorizedAccessException){}
+            finally{try{if(File.Exists(temp))File.Delete(temp);}catch(IOException){}catch(UnauthorizedAccessException){}}
+            return false;
         }
     }
 }

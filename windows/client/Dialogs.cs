@@ -123,12 +123,8 @@ namespace VeilLink {
             },true);
             target=dash.prefs.Text("target");
             ButtonAt("指定面捕程序",42,532,203,39,Teal,Mint,()=>{
-                using(var picker=new OpenFileDialog{Title="选择实际读取摄像头的程序",Filter="Windows 应用程序 (*.exe)|*.exe",
-                        CheckFileExists=true,Multiselect=false,RestoreDirectory=true}) {
-                    if(picker.ShowDialog(this)==DialogResult.OK) {
-                        target=Path.GetFullPath(picker.FileName);Invalidate();
-                    }
-                }
+                string next=CameraSetup.Pick(this);
+                if(next!=null){target=next;Invalidate();}
             },true);
             ButtonAt("解除限制",257,532,204,39,Soft,Ink,()=>{
                 if(target!="" && Confirm("解除后，其他应用也能从虚拟相机读取真人视频。确认解除？")){
@@ -145,10 +141,14 @@ namespace VeilLink {
         }
         void CameraAction(){
             bool register=!(Platform.Installed() || Platform.Installed(true));
-            if(!Confirm(register?"为当前用户注册虚拟摄像头？请只在面捕软件中选择它。":"注销 VeilLink Camera？请先关闭使用它的程序。"))return;
-            try{Platform.Camera(register);CameraLabel();}
-            catch(Exception ex){Explain(ex.Message);}
-            Invalidate();
+            if(register){
+                CameraSetup.Ask(this,dash,target);
+                target=dash.prefs.Text("target");
+            }else if(Confirm("注销 VeilLink Camera？请先关闭使用它的程序。")){
+                try{Platform.Camera(false);}
+                catch(Exception ex){Explain(ex.Message);}
+            }
+            CameraLabel();Invalidate();
         }
         void RefreshCables(){
             cable.Items.Clear();
@@ -170,10 +170,7 @@ namespace VeilLink {
                     Explain("端口无法使用，请换一个端口。");return;
                 }
             }
-            if(target!=dash.prefs.Text("target")) {
-                if(Native.vl_target(target)<0) {Explain("无法应用程序限制。");return;}
-                dash.prefs.Put("target",target);
-            }
+            if(target!=dash.prefs.Text("target") && !dash.SaveTarget(target))return;
             string dest=ids[Math.Max(0,cable.SelectedIndex)];
             dash.prefs.Put("device",dest);dash.media.Select(dest=="off"?"":dest);
             dash.media.Gain=(int)gain.Value;dash.prefs.Put("gain",gain.Value);

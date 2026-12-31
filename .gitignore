@@ -4,6 +4,10 @@
 *.apk
 *.apk.idsig
 *.pfx
+*.p12
+*.dpapi
+*.key
+.local-signing/
 *.keystore
 *.jks
 *.pem

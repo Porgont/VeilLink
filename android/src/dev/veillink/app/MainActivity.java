@@ -27,10 +27,12 @@ public final class MainActivity extends Ui {
     Switch video,audio;
     Meter meter;
     LinearLayout liveActions,liveZoom;
-    boolean wide;
+    boolean wide,foreground;
     String zoomId="";
     AlertDialog cameraDialog;
-    boolean running,ready,starting,wasConnected;
+    boolean running,ready,starting;
+    long nextStats;
+    final Runnable reopenPreview=this::showPreview;
     Boolean oldPairState;
     AlertDialog pairDialog,previewDialog;
     volatile Peer.Link pairingLink;
@@ -55,15 +57,17 @@ public final class MainActivity extends Ui {
     }
     @Override public void onConfigurationChanged(android.content.res.Configuration config) {
         super.onConfigurationChanged(config);
+        if(foreground)Settings.visibleRotation=getWindowManager().getDefaultDisplay().getRotation();
         boolean wasPreview=previewDialog!=null;
         if(wasPreview)previewDialog.dismiss();
         build();
-        if(wasPreview)handler.postDelayed(this::showPreview,240);
+        if(wasPreview && foreground)handler.postDelayed(reopenPreview,240);
     }
     private void build() {
-        oldPairState=null;zoomId="";
+        oldPairState=null;zoomId="";nextStats=0;
         wide=getResources().getConfiguration().orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE
             && getResources().getConfiguration().screenWidthDp>560;
+        boolean compact=!wide && getResources().getConfiguration().screenHeightDp<815;
         FrameLayout base=new FrameLayout(this);base.setBackgroundColor(BG);
         base.setOnApplyWindowInsetsListener((v,i)->{
             if(Build.VERSION.SDK_INT>=30) {
@@ -77,7 +81,7 @@ public final class MainActivity extends Ui {
         scroll.setVerticalScrollBarEnabled(false);scroll.setFillViewport(true);
         base.addView(scroll,new FrameLayout.LayoutParams(-1,-1));
         LinearLayout page=col();
-        page.setPadding(dp(20),dp(wide?8:20),dp(20),dp(wide?12:26));
+        page.setPadding(dp(20),dp(wide?8:compact?12:20),dp(20),dp(wide?12:compact?14:26));
         LinearLayout leftSide=page,controls=page;
         if(wide) {
             LinearLayout columns=row();columns.setGravity(Gravity.TOP);
@@ -103,10 +107,10 @@ public final class MainActivity extends Ui {
         headline=label("连接到电脑",24,INK,true);add(target,headline,13);
         ip=sub("正在读取本机设置…");add(target,ip,5);
         connect=button("连接电脑",MINT,DEEP,this::pairing);add(target,connect,16);
-        add(leftSide,target,wide?6:18);
+        add(leftSide,target,wide?6:compact?11:18);
         LinearLayout section=row();
         expand(section,label("传输内容",15,INK,true),1,0);
-        section.addView(label("按需开启",12,SUB,false));add(controls,section,wide?12:21);
+        section.addView(label("按需开启",12,SUB,false));add(controls,section,wide?12:compact?13:21);
 
         LinearLayout content=card();
         if(wide)content.setPadding(dp(15),dp(4),dp(15),dp(5));
@@ -138,10 +142,10 @@ public final class MainActivity extends Ui {
         expand(liveActions,preview,1,0);expand(liveActions,mute,1,9);
         add(leftSide,liveActions,12);
         start=button("开始传输",MINT,DEEP,this::toggleStream);start.setMinHeight(dp(56));
-        start.setTextSize(17);add(leftSide,start,wide?10:19);
+        start.setTextSize(17);add(leftSide,start,wide?10:compact?12:19);
         notice=sub("");notice.setGravity(Gravity.CENTER);add(leftSide,notice,10);
         TextView privacy=sub("电脑端无取景窗口  ·  音视频仅在本地传输");
-        privacy.setGravity(Gravity.CENTER);add(wide?controls:page,privacy,12);
+        privacy.setGravity(Gravity.CENTER);add(wide?controls:page,privacy,compact?8:12);
         setContentView(base);
         video.setOnCheckedChangeListener((b,on)->{s.video=on;changed();});
         audio.setOnCheckedChangeListener((b,on)->{s.audio=on;changed();});
@@ -166,8 +170,18 @@ public final class MainActivity extends Ui {
         return (s.channels==0?"自动声道":s.channels==1?"单声道":"双声道")+"  ·  "+
                (s.source==0?"原声优先":s.source==1?"系统麦克风":"通话音源")+(s.ns?"  ·  降噪":"");
     }
-    void enable(View v,boolean yes){v.setEnabled(yes);v.setAlpha(yes?1:.45f);}
+    void enable(View v,boolean yes){
+        if(v.isEnabled()!=yes)v.setEnabled(yes);
+        float alpha=yes?1:.45f;
+        if(v.getAlpha()!=alpha)v.setAlpha(alpha);
+    }
+    // Skip unchanged text to avoid relayouts and repeated accessibility announcements.
+    void update(TextView view,String value){
+        if(!TextUtils.equals(view.getText(),value))view.setText(value);
+    }
+    @SuppressWarnings("deprecation")
     void refresh(){
+        if(foreground)Settings.visibleRotation=getWindowManager().getDefaultDisplay().getRotation();
         LinkService live=LinkService.current;
         running=live!=null;
         if(running)starting=false;
@@ -175,15 +189,18 @@ public final class MainActivity extends Ui {
         boolean paired=peer!=null;
         boolean haveCam=catalog!=null && !catalog.lenses.isEmpty();
         boolean on=running && live.live;
-        if(on)wasConnected=true;
-        if(!busy && wasConnected && previewDialog!=null)previewDialog.dismiss();
-        if(!busy)wasConnected=false;
-        status.setText(on?"●  已连接":busy?"●  正在连接":paired?"●  已配对":"●  等待配对");
+        if(!on && previewDialog!=null)previewDialog.dismiss();
+        update(status,on?"●  已连接":busy?"●  正在连接":paired?"●  已配对":"●  等待配对");
         status.setTextColor(on?MINT:SUB);
-        headline.setText(running?(live.quitting?"正在停止":live.message):paired?"准备就绪":"连接到电脑");
-        ip.setText(!ready?"正在读取设置…":!paired?"扫码或输入电脑的局域网 IP 和端口":peer.address());
-        transport.setText(on && live.rtt>=0?"往返 "+live.rtt+" ms":"局域网 / USB");
-        connect.setText(paired?"更换电脑或地址":"配对电脑");
+        update(headline,running?(live.quitting?"正在停止":live.message):paired?"准备就绪":"连接到电脑");
+        update(ip,!ready?"正在读取设置…":!paired?"扫码或输入电脑的局域网 IP 和端口":peer.address());
+        long now=SystemClock.elapsedRealtime();
+        boolean sample=!on || now>=nextStats;
+        if(sample){
+            nextStats=on?now+1800:0;
+            update(transport,on && live.rtt>=0?"往返 "+live.rtt+" ms":"局域网 / USB");
+        }
+        update(connect,paired?"更换电脑或地址":"配对电脑");
         if(ready && (oldPairState==null || oldPairState!=paired)){paintButton(connect,paired?TEAL:MINT,paired?MINT:DEEP);oldPairState=paired;}
         connect.setVisibility(busy?View.GONE:View.VISIBLE);enable(connect,ready);
         enable(video,!busy && ready && haveCam);enable(audio,!busy && ready);
@@ -196,15 +213,15 @@ public final class MainActivity extends Ui {
             add(liveZoom,zoomControl(catalog.pick(s.camera)),0);
         }
         String name=haveCam?(catalog.pick(s.camera).front?"前置":"后置"):"";
-        camDetails.setText(!haveCam?"无可用相机":on && s.video?name+"  ·  "+live.videoInfo:
+        if(sample)update(camDetails,!haveCam?"无可用相机":on && s.video?name+"  ·  "+live.videoInfo:
                 name+"  ·  "+s.sizeLabel()+"  ·  "+s.fps+" fps");
-        micDetails.setText(on && s.audio?(live.muted && live.audioEnabled?"已静音":live.micInfo):audioSummary());
+        update(micDetails,on && s.audio?(live.muted && live.audioEnabled?"已静音":live.micInfo):audioSummary());
         meter.setVisibility(s.audio?View.VISIBLE:View.GONE);
         meter.update(on?live.peakL:0,on?live.peakR:0);
         liveActions.setVisibility(on?View.VISIBLE:View.GONE);
         preview.setVisibility(on && s.video?View.VISIBLE:View.GONE);
         mute.setVisibility(on && s.audio?View.VISIBLE:View.GONE);
-        mute.setText(on && !live.audioEnabled?"重新开麦":on && live.muted?"解除静音":"静音");
+        update(mute,on && !live.audioEnabled?"重新开麦":on && live.muted?"解除静音":"静音");
         String text=busy?"停止传输":!paired?"连接电脑":s.video&&s.audio?"开始音视频传输":s.audio?"开始传输声音":"开始传输画面";
         if(!start.getText().toString().equals(text)){
             start.setText(text);paintButton(start,busy?ALERT:MINT,busy?RED:DEEP);
@@ -213,7 +230,7 @@ public final class MainActivity extends Ui {
         enable(start,ready && !starting && (busy || !paired || s.video || s.audio));
         String error=!localMessage.isEmpty()?localMessage:LinkService.last;
         String warn=running?live.zoomWarning:"";
-        notice.setText(!warn.isEmpty()?warn:busy?(s.video && s.retry?"意外掉线仅重连相机，麦克风保持关闭":"停止后需主动重新连接"):
+        update(notice,!warn.isEmpty()?warn:busy?(s.video && s.retry?"意外掉线仅重连相机，麦克风保持关闭":"停止后需主动重新连接"):
             !error.isEmpty()?error:!s.video && !s.audio?"请至少开启一项传输内容":"");
         notice.setTextColor(busy || error.isEmpty()?SUB:RED);
         notice.setVisibility(notice.length()==0?View.GONE:View.VISIBLE);
@@ -221,9 +238,13 @@ public final class MainActivity extends Ui {
     private final Runnable tick=new Runnable(){
         public void run(){refresh();handler.postDelayed(this,running?180:650);}
     };
-    @Override protected void onResume(){super.onResume();handler.removeCallbacks(tick);tick.run();}
+    @SuppressWarnings("deprecation")
+    @Override protected void onResume(){super.onResume();foreground=true;
+        Settings.visibleRotation=getWindowManager().getDefaultDisplay().getRotation();
+        handler.removeCallbacks(tick);tick.run();
+    }
     @Override protected void onPause(){
-        handler.removeCallbacks(tick);
+        foreground=false;handler.removeCallbacks(tick);handler.removeCallbacks(reopenPreview);
         if(previewDialog!=null)previewDialog.dismiss();
         super.onPause();
     }
@@ -522,7 +543,7 @@ public final class MainActivity extends Ui {
     }
     private void showPreview(){
         LinkService live=LinkService.current;
-        if(live==null || !live.live)return;
+        if(!foreground || previewDialog!=null || live==null || !live.live || !s.video)return;
         LinearLayout b=col();
         LinearLayout viewArea=wide?row():col();
         LinearLayout tools=col();

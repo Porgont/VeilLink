@@ -80,13 +80,20 @@ namespace VeilLink {
             pair?.Revoke();
             Start(prefs.Number("port",Pairing.DefaultPort,1024,65535));
         }
+        internal bool SaveTarget(string path){
+            if(path.Length>=1024 || path.IndexOfAny(new[]{'\r','\n','\0'})>=0){
+                Explain("无法使用这个路径，请选择较短的程序路径。");return false;
+            }
+            // Fail closed if the restriction cannot be stored or applied.
+            if(!prefs.Put("target",path) || Native.vl_target(path)<0){
+                Panic();Explain("无法保存或应用相机限制，已停止传输。请检查目录的写入权限。");return false;
+            }
+            UpdateView();
+            return true;
+        }
         void CameraClick(){
             if(camInstalled){OpenSettings();return;}
-            if(!Confirm("为当前用户注册 VeilLink Camera？\n\n请先把软件解压至固定文件夹。启用后，支持 DirectShow 的应用可以打开真实视频。请只在面捕软件里选择它。"))return;
-            try {
-                Platform.Camera(true);
-                Explain("相机已注册。请重启面捕软件，然后选择 VeilLink Camera。");
-            } catch(Exception error){Explain(error.Message);}
+            CameraSetup.Ask(this,this,prefs.Text("target"));
             camInstalled=Platform.Installed();UpdateView();
         }
         void MicClick(){if(media.Device=="")OpenSettings();else Mute(!media.Muted);}
@@ -107,9 +114,11 @@ namespace VeilLink {
             camInstalled=Platform.Installed();UpdateView();
         }
         internal void Panic() {
-            locked=true;host?.Lock();prefs.Put("locked","yes");
+            locked=true;host?.Lock();
             if(host==null)media.Cut();
             UpdateView();
+            if(!prefs.Put("locked","yes") && !sandbox)
+                Explain("本次传输已切断，但锁定设置未写入磁盘。重启前请先在手机停止传输。");
         }
         void ToggleLock(){
             if(!locked){Panic();return;}

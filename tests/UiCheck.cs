@@ -30,12 +30,15 @@ namespace VeilLink {
                     app.UpdateView();
                     Render(app,Path.Combine(args[0],"dashboard.png"));
                     using(var dlg=new OptionsWindow(app))Render(dlg,Path.Combine(args[0],"options.png"));
+                    using(var dlg=new CameraSetup(app,""))Render(dlg,Path.Combine(args[0],"camera.png"));
+                    if(!app.SaveTarget(Application.ExecutablePath))throw new Exception("Could not set camera target");
                     using(var dlg=new PairWindow(app))Render(dlg,Path.Combine(args[0],"pair.png"));
                     app.Panic();
                     app.UpdateView();
                     Render(app,Path.Combine(args[0],"locked.png"));
                 }
                 using(var app=new Dashboard(home,true)){
+                    if(app.prefs.Text("target")!=Application.ExecutablePath)throw new Exception("Camera target lost on restart");
                     if(app.pair.Pin!=pin || !app.IsLocked || !app.host.Locked)
                         throw new Exception("Pin or lock lost");
                     app.Revoke();

@@ -32,7 +32,7 @@ namespace VeilLink {
         bool needKey=true;
         internal volatile string VideoError="",AudioError="";
         internal volatile int Width,Height,Rate,Channels,InChannels;
-        internal volatile int PeakLeft,PeakRight,Gain=100,Delay;
+        internal volatile int PeakLeft,PeakRight,Gain=100,Delay=0;
         internal volatile bool Muted;
         internal volatile string Device="";
         internal int Frames,Lost;

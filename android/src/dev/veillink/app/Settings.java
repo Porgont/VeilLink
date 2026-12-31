@@ -9,6 +9,7 @@ final class Settings {
     int w,h,fps,mbps,rotation,channels,source;
     boolean video,audio,mirror,ns,aec,retry;
     float zoom=1f;
+    static volatile int visibleRotation;
     Settings(Context context) {
         SharedPreferences p=context.getSharedPreferences("settings",0);
         camera=p.getString("camera","");

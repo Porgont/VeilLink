@@ -2,7 +2,13 @@
 from pathlib import Path
 import base64, ssl, socket, struct, sys, time, secrets, hashlib
 case=Path(sys.argv[1])
-_,ip,port,pin,key=(case/'test.code').read_text().split('|')
+for _ in range(60):
+    if (case/"test.code").is_file():
+        code=(case/"test.code").read_text().split("|")
+        if len(code)==5 and len(code[-1])==32: break
+    time.sleep(.1)
+else: raise RuntimeError("Missing loopback host pairing data")
+_,ip,port,pin,key=code
 assert ip=='127.0.0.1'
 key=base64.urlsafe_b64decode(key+'==')
 
@@ -32,6 +38,8 @@ def connect(secret):
     return c,read(c,1)
 
 if __name__=="__main__":
+    status=case/(sys.argv[2] if len(sys.argv)>2 else 'status.txt')
+    pos=status.stat().st_size
     c,response=connect(bytes(24))
     assert response==b"\xa0"
     c.close()
@@ -61,7 +69,9 @@ if __name__=="__main__":
             c.sendall(packet(3,0))
             assert read(c,9)==b"\x33"+struct.pack("!Q",123)
         time.sleep(.01)
-    assert "L=6000 R=23100" in (case/"status.txt").read_text()
+    with status.open("rb") as log:
+        log.seek(pos)
+        assert b"L=6000 R=23100" in log.read()
     print("Second sender rejected, stereo preserved, heartbeat OK")
     c.sendall(packet(2,3,b'X'*24,48000,3))
     try:

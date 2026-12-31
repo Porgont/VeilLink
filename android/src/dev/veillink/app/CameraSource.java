@@ -2,16 +2,12 @@ package dev.veillink.app;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
-import android.graphics.SurfaceTexture;
 import android.hardware.camera2.*;
 import android.hardware.camera2.params.OutputConfiguration;
 import android.hardware.camera2.params.SessionConfiguration;
 import android.media.*;
 import android.os.*;
-import android.util.Size;
 import android.view.Surface;
-import android.view.WindowManager;
-import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.List;
@@ -48,11 +44,11 @@ final class CameraSource implements AutoCloseable {
             repeat();
         } catch(Exception unsupported){sink.zoomError();}
     }
-    private final WindowManager windows;
+    // Use only the foreground app orientation. The system launcher can force portrait.
     final LocalPreview preview=new LocalPreview();
     CameraSource(Context c,Settings s,Sink sink) {
         context=c; cfg=s; this.sink=sink;desiredZoom=s.zoom;
-        windows=c.getSystemService(WindowManager.class);
+
     }
     void requestKey(){forceKey=true;}
     void zoom(float value) {
@@ -148,7 +144,7 @@ final class CameraSource implements AutoCloseable {
     @SuppressWarnings("deprecation")
     int rotation() {
         if(cfg.rotation>=0)return cfg.rotation;
-        int display=windows.getDefaultDisplay().getRotation()*90;
+        int display=Settings.visibleRotation*90;
         return ((lens.sensor+(lens.front?display:-display)+360)%360)/90;
     }
     static byte[] annexB(byte[] arr) {
