@@ -1,6 +1,6 @@
 # 构建和验证
 
-VeilLink Windows 0.1.5 和 Android 0.1.0 面向 Android 10 及以上版本与 Windows 11 x64。以下命令在 Windows 的 PowerShell 7 中从仓库根目录运行。首次构建需要联网获取带固定校验值的 ZXing、libyuv 和 WiX。日常运行无需这些下载源。
+VeilLink Windows 0.1.6 和 Android 0.1.0 面向 Android 10 及以上版本与 Windows 11 x64。以下命令在 Windows 的 PowerShell 7 中从仓库根目录运行。首次构建需要联网获取带固定校验值的 ZXing、libyuv 和 WiX。日常运行无需这些下载源。
 
 ## 构建
 
@@ -24,7 +24,7 @@ Android 端设置 `JAVA_HOME` 指向 JDK 17 或以上版本，`ANDROID_HOME` 指
 
 使用 `./tests/CameraFormats.ps1 -Pixels` 追加 32 位和 64 位的合成画面测试，需要 Python 3.8+ 和 PATH 中的 FFmpeg。测试直接编译相机源文件，使用独立共享内存和 DirectShow 测试接收引脚，检查图像、帧长、时间戳、过期、黑屏、按进程限制和恢复。具体覆盖见 [格式表](Formats.md)。
 
-Windows 0.1.5 的合成画面测试还会检查 VRChat 的三个简化 DirectShow 格式。64 位构建提供 ObsOutputTest，用独立的测试通道验证 20 帧和 30 帧的 NV12 输出、画面方向、色度、重复启动、程序限制、过期处理、停止清屏和快速重连。它不占用系统的 OBS 虚拟相机，也无需安装 OBS Studio。
+Windows 0.1.6 的合成画面测试还会检查 VRChat 的三个简化 DirectShow 格式。64 位构建提供 ObsOutputTest，用独立的测试通道验证 20 帧和 30 帧的 NV12 输出、画面方向、色度、重复启动、程序限制、过期处理、停止清屏和快速重连。它不占用系统的 OBS 虚拟相机，也无需安装 OBS Studio。
 
 ```powershell
 $buildRoot = if ($env:VEILLINK_WORK) { $env:VEILLINK_WORK } else { '.build' }
@@ -34,9 +34,11 @@ cmake --build "$buildRoot/native-x64" --config Release --target ObsOutputTest
 
 ## Windows 11 系统相机
 
-`windows/system` 使用 [MFCreateVirtualCamera](https://learn.microsoft.com/en-us/windows/win32/api/mfvirtualcamera/nf-mfvirtualcamera-mfcreatevirtualcamera) 在当前用户会话创建临时设备。安装包将 VeilLinkSource.dll 注册到本机，Windows [Camera Frame Server](https://learn.microsoft.com/en-us/windows-hardware/drivers/stream/frame-server-custom-media-source) 通过本地管道向接收端按需取帧。每次开启使用新的通道标识，只处理视频。系统相机使用独立的共享内存版本标记，普通 DirectShow 组件和 OBS 兼容工具不会读取这种帧。切换模式会改变传输代次，旧会话无法继续。启动时或输出期间检测到指定程序限制都会停止共享。输入过期、锁定或撤销后需要手动再开。用户会话内其他有权限的应用也能打开这个设备。
+`windows/system` 使用 [MFCreateVirtualCamera](https://learn.microsoft.com/en-us/windows/win32/api/mfvirtualcamera/nf-mfvirtualcamera-mfcreatevirtualcamera) 在当前用户会话创建临时设备。安装包将 VeilLinkSource.dll 注册到本机，Windows [Camera Frame Server](https://learn.microsoft.com/en-us/windows-hardware/drivers/stream/frame-server-custom-media-source) 通过本地管道向接收端按需取帧。每次开启使用新的通道标识，只处理视频。系统相机使用独立的共享内存版本标记，普通 DirectShow 组件和 OBS 兼容工具不会读取这种帧。切换模式会改变传输代次，旧会话无法继续。启动时或输出期间检测到指定程序限制都会停止共享。用户会话内其他有权限的应用也能打开这个设备。
 
-构建后可先运行进程内测试。它通过未注册的 DLL 和 Media Foundation Source Reader 检查 NV12、YUY2、0.1.4 默认尺寸兼容性、720p / 60、1080p / 120、4K / 60、竖屏、非整齐宽度、无效尺寸、帧间隔、横竖屏留边、无输入、限制、锁定、黑帧和释放。计时包含读回合成像素的开销。它不会创建 Windows 设备。
+0.1.6 接收端沿用 0.1.5 的系统组件和管道协议。画面过期（250 毫秒）或解码器重置时，发布端只发黑帧，保留设备至最后一次有效解码后 5 秒。重置解码器会清掉无效帧，保留同一连接中仍有效的关键帧。手机断开、明确停止视频、锁定或改变读取范围时，传输代次立即变化，即使马上恢复也需要手动再开。普通相机和 OBS 的超时策略保持不变。
+
+构建后可先运行进程内测试。它通过未注册的 DLL 和 Media Foundation Source Reader 检查 NV12、YUY2、0.1.4 默认尺寸兼容性、720p / 60、1080p / 120、4K / 60、竖屏、非整齐宽度、无效尺寸、帧间隔、横竖屏留边、无输入、限制、锁定、黑帧、同一读取器跨多次断流恢复、超时和释放。计时包含读回合成像素的开销。它不会创建 Windows 设备。
 
 ```powershell
 $buildRoot = if ($env:VEILLINK_WORK) { $env:VEILLINK_WORK } else { '.build' }

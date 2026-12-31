@@ -21,8 +21,8 @@ namespace VeilLink {
 
         static void CheckCamera(Dashboard app,string dir){
             var camera=app.windowsCamera;
-            void Await(WindowsCamera.Status state,bool active){
-                if(!SpinWait.SpinUntil(()=>camera.Active==active && camera.Current==state,3000))
+            void Await(WindowsCamera.Status state,bool active,int deadline=3000){
+                if(!SpinWait.SpinUntil(()=>camera.Active==active && camera.Current==state,deadline))
                     throw new Exception("Camera expected "+state+", got "+camera.Current+" "+camera.Error.ToString("X8"));
             }
             void Frame(uint route=2){
@@ -31,6 +31,31 @@ namespace VeilLink {
                 app.media.Width=1280;app.media.Height=720;app.media.ConfiguredFps=60;
                 app.media.LastVideo=EnvironmentTick.Now;
                 app.UpdateView();
+            }
+            // One synthetic red 64 x 48 H.264 IDR including SPS/PPS. Exercise
+            // actual Media + decoder recovery without touching a phone or webcam.
+            var idr=Convert.FromBase64String("AAAAAWdCwAraEewEQAAAAwBAAAAPI8SJqAAAAAFozg/IAAABZYiEOhGKAAIY8cAAQPY4AAh5ScnJ111111114A==");
+            long timestamp=0;
+            void PushKey(int age=0,bool invalid=false){
+                app.media.Push(new Packet{Type=1,A=64,B=48,Fps=30,Flags=8,Pts=timestamp+=33333,
+                    Arrival=EnvironmentTick.Now-age,Bytes=invalid?new byte[1]:idr});
+            }
+            void WaitForGap(){
+                Await(WindowsCamera.Status.Waiting,true);
+                if(!SpinWait.SpinUntil(()=>vl_test_route()==0 && !app.media.Seeing,1000))
+                    throw new Exception("Retained old pixels on decoder reset");
+                app.UpdateView();
+                if(!FindButton("停止系统相机").Enabled)throw new Exception("Cannot stop during decoder reset");
+            }
+            void Resume(){
+                int old=app.media.Frames;
+                for(int i=0;i<5 && app.media.Frames==old;i++){
+                    PushKey();
+                    SpinWait.SpinUntil(()=>app.media.Frames!=old,120);
+                }
+                Await(WindowsCamera.Status.Ready,true);
+                if(app.media.Frames==old || vl_test_route()!=2 || app.media.VideoError!="" || app.media.Width!=64)
+                    throw new Exception("Keyframe recovery failed "+app.media.VideoError);
             }
             Button FindButton(string text){return app.Controls.OfType<Button>().Single(b=>b.Text==text);}
             void Click(string text){
@@ -63,6 +88,12 @@ namespace VeilLink {
             if(size.Enabled || rate.Enabled || camera.Output.Width!=1280 || camera.Output.Rate!=60)
                 throw new Exception("Incorrect active output");
             Render(app,Path.Combine(dir,"dashboard-active.png"));
+            PushKey(450);WaitForGap();
+            Render(app,Path.Combine(dir,"dashboard-waiting.png"));
+            Resume();
+            PushKey(0,true);WaitForGap();Resume();
+            if(app.media.Lost!=2)throw new Exception("Dropped frames not counted");
+            PushKey(450);WaitForGap();
             Click("停止系统相机");Await(WindowsCamera.Status.Off,false);
             app.UpdateView();
             if(!size.Enabled || !rate.Enabled)throw new Exception("Format selection stuck");
@@ -81,17 +112,23 @@ namespace VeilLink {
             Frame();camera.Start(new CameraMode(640,480,20));Await(WindowsCamera.Status.Restricted,false);
             if(!app.SaveTarget(""))throw new Exception("Target could not be cleared");
             Frame();camera.Start(new CameraMode(640,480,30));Await(WindowsCamera.Status.Ready,true);
+            PushKey(450);WaitForGap();
             app.media.ClearVideo();Frame();
             Await(WindowsCamera.Status.Cut,false);
             Frame();camera.Start(new CameraMode(640,480,20));Await(WindowsCamera.Status.Ready,true);
-            Await(WindowsCamera.Status.NoVideo,false);
+            Await(WindowsCamera.Status.Waiting,true);
+            long began=app.media.LastVideo;
+            Await(WindowsCamera.Status.TimedOut,false,6500);
+            if(EnvironmentTick.Now-began<4900)throw new Exception("Timeout too early");
             Frame();
+            Render(app,Path.Combine(dir,"dashboard-timeout.png"));
             if(camera.Active)throw new Exception("Sharing restarted without a click");
             camera.Start(new CameraMode(640,480,20));Await(WindowsCamera.Status.Ready,true);
+            PushKey(450);WaitForGap();
             app.Panic();
             if(!SpinWait.SpinUntil(()=>!camera.Active,3000) || !app.IsLocked)
                 throw new Exception("Emergency cut failed to stop the camera");
-            Console.WriteLine("Isolated system camera start, stop, restriction, disconnect, expiry and emergency cut passed");
+            Console.WriteLine("Isolated system camera start, decoded IDR recovery, stop, restriction, disconnect, 5 s expiry and emergency cut passed");
         }
         static void Render(Form f,string path) {
             f.ShowInTaskbar=false;

@@ -9,10 +9,15 @@
 #include <thread>
 
 namespace veil::systemcam {
-enum class State:int {Off, Starting, Ready, InUse, NoVideo, Restricted, Cut, Busy, Unavailable, Error, Stopping};
+enum class State:int {Off, Starting, Ready, InUse, NoVideo, Restricted, Cut, Busy, Unavailable, Error, Stopping,
+                      Waiting, TimedOut};
+inline constexpr DWORD inputTimeoutMs=5000;
+inline bool active(State state) noexcept {
+    return state==State::Ready || state==State::InUse || state==State::Waiting;
+}
 
 // Nothing is sent until a reader requests a sample. The user must start this
-// output again after a lock, loss of input or change of access policy.
+// output again after a lock, disconnect, timeout or change of access policy.
 class Publisher {
     Mapping source;
     DWORD epoch=0;
@@ -29,14 +34,23 @@ class Publisher {
     std::atomic<DWORD> served{0};
     std::atomic<DWORD> last{0};
 
-    State gate() const noexcept {
+    State gate(bool opening=false) const noexcept {
         if(!source.bus)return State::NoVideo;
         const auto& b=*source.bus;
         if(b.allowed[0])return State::Restricted;
         if(epoch!=b.privacyEpoch)return State::Cut;
-        if(b.tag!=systemVersion || !b.enabled || GetTickCount()-b.tick>expiryMs || !dimensions(b.w,b.h))
-            return State::NoVideo;
-        return State::Ready;
+        if(b.tag!=systemVersion || !dimensions(b.w,b.h))return State::NoVideo;
+        // Take the frame timestamp first. A concurrent write between reading
+        // the clock and the timestamp could otherwise underflow a DWORD age.
+        const DWORD tick=b.tick;
+        MemoryBarrier();
+        const DWORD age=GetTickCount()-tick;
+        if(opening)return b.enabled && age<=expiryMs?State::Ready:State::NoVideo;
+        // A stalled decoder may keep the device, never the last picture.
+        // The last good tick survives a decoder reset, so retries cannot
+        // extend the deadline. A real cut changes privacyEpoch immediately.
+        if(age>=inputTimeoutMs)return State::TimedOut;
+        return b.enabled && age<=maxDelay?State::Ready:State::Waiting;
     }
     bool picture() noexcept {
         const auto& b=*source.bus;
@@ -96,24 +110,28 @@ class Publisher {
         return true;
     }
     void run() noexcept {
+        State check=State::Ready;
         while(WaitForSingleObject(cancel.h,0)==WAIT_TIMEOUT){
-            if(gate()!=State::Ready)break;
+            check=gate();
+            if(!active(check))break;
             if(connect()){
                 while(WaitForSingleObject(cancel.h,0)==WAIT_TIMEOUT){
                     DWORD code=0;
                     if(!transfer(pipe.h,event.h,false,&code,sizeof(code),std::max<DWORD>(350,2000/mode.fps),cancel.h)||code!=request)break;
-                    if(gate()!=State::Ready)break;
-                    bool ok=picture();
-                    if(!ok){cached=false;packet->blank();}
-                    if(gate()!=State::Ready || WaitForSingleObject(cancel.h,0)!=WAIT_TIMEOUT)break;
+                    check=gate();
+                    if(!active(check))break;
+                    bool ok=check==State::Ready && picture();
+                    check=gate();
+                    if(!active(check) || WaitForSingleObject(cancel.h,0)!=WAIT_TIMEOUT)break;
+                    if(!ok || check!=State::Ready){cached=false;packet->blank();ok=false;}
                     if(!transfer(pipe.h,event.h,true,packet->wire(),packet->length(),125,cancel.h))break;
                     if(ok){last=GetTickCount();++served;}
                 }
             }
             DisconnectNamedPipe(pipe.h);
+            if(!active(check))break;
         }
-        auto check=gate();
-        result=check==State::Ready?State::Off:check;
+        result=active(check)?State::Off:check;
         if(!scratch.empty())SecureZeroMemory(scratch.data(),scratch.size());
     }
 public:
@@ -125,7 +143,7 @@ public:
         if(!event.valid()||!cancel.valid()||id==GUID_NULL)return result=State::Error;
         if(!source.open(false))return result=State::NoVideo;
         epoch=source.bus->privacyEpoch;
-        auto check=gate();
+        auto check=gate(true);
         if(check!=State::Ready)return result=check;
         auto name=pipeName(id);
         if(name.empty())return result=State::Error;

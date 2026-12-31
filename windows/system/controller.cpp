@@ -24,7 +24,7 @@ State transmit(HANDLE stop,VideoMode mode){
     Session session;
     State current=session.open(mode);
     error=session.lastError();
-    while(current==State::Ready || current==State::InUse){
+    while(active(current)){
         status=current;frames=session.count();
         if(WaitForSingleObject(stop,25)!=WAIT_TIMEOUT){current=State::Off;break;}
         current=session.status();

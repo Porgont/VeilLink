@@ -113,7 +113,8 @@ struct Decoder {
                 if(!status && flip)
                     status=libyuv::I420Mirror(dst,ow,dst+n,ow/2,dst+n+n/4,ow/2,
                             b.planes,ow,b.planes+n,ow/2,b.planes+n+n/4,ow/2,ow,oh);
-                b.tag=route; b.w=ow; b.h=oh; b.tick=GetTickCount(); b.enabled=route!=0 && !status; b.fps=fps;
+                b.tag=route; b.w=ow; b.h=oh; b.enabled=!status; b.fps=fps;
+                if(!status)b.tick=GetTickCount();
                 b.end();
             }
         }
@@ -222,6 +223,22 @@ API HRESULT vl_target(const wchar_t* path) {
     allowed=path;
     updateScope();
     return S_OK;
+}
+// Drop the pixels and reject any work from the old decoder. Only the
+// same system camera session may wait for the next keyframe. Keep the
+// timestamp of the last successful frame for the publisher's hard timeout.
+API LONG vl_video_gap() {
+    std::lock_guard lock(publication);
+    if(output.bus) {
+        auto& b=*output.bus;
+        if(route==systemVersion && b.tag==systemVersion && !b.allowed[0]){
+            b.begin();
+            b.enabled=0;
+            if(dimensions(b.w,b.h))SecureZeroMemory(b.planes,b.w*b.h*3/2);
+            b.end();
+        }else b.clear();
+    }
+    return ++generation;
 }
 API LONG vl_black() {
     std::lock_guard lock(publication);

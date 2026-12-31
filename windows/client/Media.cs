@@ -29,6 +29,7 @@ namespace VeilLink {
         readonly Thread videoThread,audioThread;
         volatile bool quit;
         volatile int videoEpoch,audioEpoch;
+        const int maxQueueMs=300;
         bool needKey=true;
         internal volatile string VideoError="",AudioError="";
         internal volatile int Width,Height,ConfiguredFps,Rate,Channels,InChannels;
@@ -59,10 +60,28 @@ namespace VeilLink {
         internal void ClearVideo() {
             lock(videoGuard) {
                 videoEpoch=Native.vl_black(); vQueue.Clear();needKey=true;
-                Interlocked.Exchange(ref LastVideo,-5000);
-                Width=Height=ConfiguredFps=0;
+                ForgetVideo();
             }
             newVideo.Set();
+        }
+        void ForgetVideo(){
+            Interlocked.Exchange(ref LastVideo,-5000);
+            Width=Height=ConfiguredFps=0;
+        }
+        // Caller holds videoGuard and has checked the decoder generation.
+        // Never use this for a disconnect, explicit video stop or privacy cut.
+        void DecoderGap(){
+            videoEpoch=Native.vl_video_gap();
+            ForgetVideo();
+            // A recent IDR may already be waiting behind the discarded frame.
+            long cutoff=EnvironmentTick.Now-maxQueueMs;
+            int dropped=1;
+            while(vQueue.Count>0 && (vQueue.Peek().Arrival<cutoff || (vQueue.Peek().Flags&8)==0)){
+                vQueue.Dequeue();++dropped;
+            }
+            Interlocked.Add(ref Lost,dropped);
+            needKey=vQueue.Count==0;
+            foreach(var next in vQueue)next.Generation=videoEpoch;
         }
         internal void ClearAudio() {
             lock(audioGuard) {
@@ -106,13 +125,16 @@ namespace VeilLink {
                     if(last!=videoEpoch) { Native.vl_reset_decoder();last=videoEpoch; }
                     if(p==null) {newVideo.WaitOne(500);continue;}
                     if(p.Generation!=last) continue;
-                    if(EnvironmentTick.Now-p.Arrival>300) { ClearVideo();continue; }
+                    if(EnvironmentTick.Now-p.Arrival>maxQueueMs){
+                        lock(videoGuard){if(last==videoEpoch)DecoderGap();}
+                        continue;
+                    }
                     int n=Native.vl_video(p.Bytes,p.Bytes.Length,p.Pts,p.A,p.B,p.Fps,p.Flags,last);
                     lock(videoGuard) {
                         if(last!=videoEpoch)continue;
                         if(n<0) {
                             VideoError="解码失败 "+n.ToString("X8")+"，请降低视频规格";
-                            ClearVideo(); continue;
+                            DecoderGap();continue;
                         }
                         if(n>0) {
                             bool swap=(p.Flags&1)!=0;

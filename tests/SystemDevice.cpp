@@ -36,7 +36,7 @@ int main(int argc,char** argv){
         Session session;
         State state=session.open(mode);
         printf("System device state=%d HRESULT=%08lx\n",int(state),session.lastError());
-        if(state==State::Ready || state==State::InUse){
+        if(active(state)){
             if(!seconds){
                 (void)getchar(); // The integration harness closes stdin after capture.
                 printf("Served %lu frames\n",session.count());

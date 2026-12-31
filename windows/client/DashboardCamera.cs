@@ -201,6 +201,9 @@ namespace VeilLink {
                 case WindowsCamera.Status.Starting:return "正在开启";
                 case WindowsCamera.Status.Ready:return "等待读取";
                 case WindowsCamera.Status.InUse:return "应用读取中";
+                case WindowsCamera.Status.Waiting:return "等待画面恢复";
+                case WindowsCamera.Status.TimedOut:return "视频超时";
+                case WindowsCamera.Status.Cut:return "共享已中断";
                 case WindowsCamera.Status.Busy:return "设备占用";
                 case WindowsCamera.Status.Stopping:return "正在停止";
                 case WindowsCamera.Status.Unavailable:return "系统不支持";
@@ -218,6 +221,9 @@ namespace VeilLink {
                 "首次安装需要管理员确认，安装完成后请手动开启。";
             switch(windowsCamera.Current){
                 case WindowsCamera.Status.Error:return "错误 0x"+windowsCamera.Error.ToString("X8")+"，请检查相机权限或更换档位。";
+                case WindowsCamera.Status.Waiting:return "暂时输出黑屏，5 秒内收到新画面会自动恢复。";
+                case WindowsCamera.Status.TimedOut:return "连续 5 秒没有新画面，已停止。请手动开启。";
+                case WindowsCamera.Status.Cut:return "传输已中断，画面恢复后请手动开启系统相机。";
                 case WindowsCamera.Status.Busy:return "其他 VeilLink 窗口正在使用系统相机。";
                 case WindowsCamera.Status.Unavailable:return "系统相机需要 Windows 11。";
             }

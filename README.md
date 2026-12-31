@@ -2,9 +2,11 @@
 
 把 Android 手机当作 Windows 的摄像头、麦克风，或同时使用两者。适合已有面捕软件、直播时希望隐藏真人画面的用户。VeilLink 只负责传送音视频。
 
-**[下载 0.1.5 预览版](https://github.com/Porgont/VeilLink/releases/tag/v0.1.5)**　·　[中文上手指南](docs/Quickstart.md)　·　[构建和测试](docs/Development.md)
+**[下载 0.1.6 预览版](https://github.com/Porgont/VeilLink/releases/tag/v0.1.6)**　·　[中文上手指南](docs/Quickstart.md)　·　[构建和测试](docs/Development.md)
 
-**Windows 0.1.5** 把「普通模式」和「系统相机」放在同一个主窗口。用 VRChat 时选择「系统相机」，在分辨率和帧率处选「跟随手机」，也可手动设为 720p、1080p、1440p 或 4K。首次使用或升级高清档时按提示安装组件。点「开启系统相机」，在 VRChat 选 **VeilLink (Windows 虚拟摄像头)** 并启用自拍面捕。无需 OBS。手机端沿用 Android 0.1.0，无需重新配对。详见 [升级与 VRChat 设置](docs/Quickstart.md#vrchat-自拍面捕) 和 [完整格式表](docs/Formats.md)。
+**Windows 0.1.6** 修复了系统相机在短暂卡顿时自行关闭的问题。手机保持连接时，断帧期间会输出黑屏，5 秒内收到新画面就能在同一个设备上继续面捕。主动停止、手机断开或紧急切断后，必须手动重新开启。已有 0.1.5 系统组件无需重装。
+
+主窗口可切换「普通模式」和「系统相机」。用 VRChat 时选择「系统相机」，在分辨率和帧率处选「跟随手机」，也可手动设为 720p、1080p、1440p 或 4K。首次使用或升级高清档时按提示安装组件。点「开启系统相机」，在 VRChat 选 **VeilLink (Windows 虚拟摄像头)** 并启用自拍面捕。无需 OBS。手机端沿用 Android 0.1.0，无需重新配对。详见 [升级与 VRChat 设置](docs/Quickstart.md#vrchat-自拍面捕) 和 [完整格式表](docs/Formats.md)。
 
 **直播注意**　Windows 系统相机默认关闭，开启后同一用户下的其他应用也可以读取。请只直播模型画面，勿把任何真人相机加入场景。需要限定读取程序时，使用下方的 DirectShow 设备。设置了程序限制后，系统相机和 OBS 兼容输出都会拒绝开启。
 

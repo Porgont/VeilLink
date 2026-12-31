@@ -142,6 +142,40 @@ void exercise(IClassFactory* factory,veil::Bus& bus,bool yuy,VideoMode mode,bool
     bus.begin();bus.allowed[0]=0;bus.end();
     bus.clear();
 }
+// Simulate a landscape phone feeding the portrait profile. Keep a single
+// reader and channel open across the gap, just as a face tracker does.
+void gap(IClassFactory* factory,veil::Bus& bus,bool packed){
+    const VideoMode input{1280,720,30},mode{720,1280,30};
+    GUID channel{};CHECK(CoCreateGuid(&channel));
+    Publisher output;
+    feed(bus,false,input);
+    EXPECT(output.open(channel,mode)==State::Ready);
+    Reader r;r.open(factory,channel,packed,mode);
+    feed(bus,false,input);r.check(false,true);
+    EXPECT(output.status()==State::InUse);
+    for(DWORD age:{maxDelay+25,850ul,3700ul,0ul}){
+        bus.begin();
+        // A decoder reset disables the pixels even if the tick is recent.
+        if(!age)bus.enabled=0;
+        bus.tick=GetTickCount()-age;bus.end();
+        EXPECT(output.status()==State::Waiting);
+        CHECK(r.reader->Flush(0));
+        r.check(true,true);
+        DWORD delivered=output.count();
+        r.check(true,true);
+        EXPECT(output.count()==delivered);
+        feed(bus,false,input);
+        CHECK(r.reader->Flush(0));
+        r.check(false,true);
+        EXPECT(output.status()==State::InUse);
+    }
+    bus.begin();bus.enabled=0;bus.tick=GetTickCount()-inputTimeoutMs;bus.end();
+    EXPECT(output.status()==State::TimedOut);
+    CHECK(r.reader->Flush(0));
+    r.check(true,true);r.check(true,true);
+    output.close();bus.clear();
+    printf("%s short and extended gaps, black, same-reader recovery and timeout passed\n",packed?"YUY2":"NV12");
+}
 void test(HMODULE library){
     using Get=HRESULT(WINAPI*)(REFCLSID,REFIID,void**);
     auto entry=reinterpret_cast<Get>(GetProcAddress(library,"DllGetClassObject"));
@@ -171,6 +205,7 @@ void test(HMODULE library){
         EXPECT(activate->ActivateObject(IID_PPV_ARGS(&src))==MF_E_INVALIDMEDIATYPE && !src);
     }
     for(bool packed:{false,true}){
+        gap(factory.Get(),b,packed);
         for(UINT32 rate:{20u,30u})exercise(factory.Get(),b,packed,{640,480,rate},rate==20,true);
         for(VideoMode m:{VideoMode{800,600,30},VideoMode{1280,720,60},VideoMode{720,1280,30},
                          VideoMode{1280,960,60},VideoMode{1920,1080,120},VideoMode{1080,1920,60},

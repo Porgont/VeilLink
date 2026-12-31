@@ -210,7 +210,7 @@ namespace VeilLink {
             T(g,"相机防误播",43,493,128,30,15,Ink,true);
             T(g,target==""?"所有应用可读取":"仅 "+Path.GetFileName(target)+" 可读",176,493,284,30,13,target==""?Gold:Mint,false,true);
             T(g,"已限定时其他程序读到黑屏。直播仍应只采集模型输出。",24,604,456,27,13,Gold,false,false,true);
-            T(g,"VeilLink 0.1.5    ·    "+(dash.MuteShortcut?"Ctrl + Shift + F11  静音":"静音热键未注册"),24,627,456,24,12,Dim,false,false,true);
+            T(g,"VeilLink 0.1.6    ·    "+(dash.MuteShortcut?"Ctrl + Shift + F11  静音":"静音热键未注册"),24,627,456,24,12,Dim,false,false,true);
         }
     }
 }
