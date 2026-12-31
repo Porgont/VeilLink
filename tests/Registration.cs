@@ -24,6 +24,8 @@ namespace VeilLink {
             Check(Platform.Installed(x86) && Platform.SameCopy(x86));
             using(var k=Registry.CurrentUser.OpenSubKey(Video+Clsid)){
                 Check(k!=null && (string)k.GetValue("FriendlyName")=="VeilLink Camera");
+                var pins=k.GetValue("FilterData") as byte[];
+                Check(pins!=null && pins.Length>=16 && BitConverter.ToUInt32(pins,0)==2);
             }
             object filter=Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid(Clsid),true));
             try {Check(Marshal.IsComObject(filter));}

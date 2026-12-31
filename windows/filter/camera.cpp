@@ -60,7 +60,7 @@ class Capture final : public IPin, public IAMStreamConfig, public IKsPropertySet
     Format mode;
     std::vector<Format> capabilities;
     const std::vector<Format>& modes(){
-        if(capabilities.empty())capabilities=available(mode);
+        if(capabilities.empty())capabilities=source.selfie()?selfieModes(mode):available(mode);
         return capabilities;
     }
     ComPtr<IPin> downstream;
@@ -72,12 +72,21 @@ class Capture final : public IPin, public IAMStreamConfig, public IKsPropertySet
     std::atomic<bool> playing{false};
     HRESULT offer(IPin* peer, const AM_MEDIA_TYPE* mt) {
         Format requested;
-        if(!requested.parse(mt)) return VFW_E_TYPE_NOT_ACCEPTED;
+        if(!requested.parse(mt)){
+            CameraLog::emit("type rejected",VFW_E_TYPE_NOT_ACCEPTED,nullptr,0,mt?mt->subtype.Data1:0);
+            return VFW_E_TYPE_NOT_ACCEPTED;
+        }
+        CameraLog::emit("offer",S_OK,&requested);
         ComPtr<IMemInputPin> sink;
         CHECK(peer->QueryInterface(IID_PPV_ARGS(&sink)));
-        CHECK(peer->ReceiveConnection(this,mt));
+        HRESULT connect=peer->ReceiveConnection(this,mt);
+        if(connect!=S_OK){
+            CameraLog::emit("peer rejected",connect,&requested);
+            return FAILED(connect)?connect:VFW_E_TYPE_NOT_ACCEPTED;
+        }
         auto hr=negotiate(sink.Get(),requested);
         if(SUCCEEDED(hr)) hr=connection.copy(*mt);
+        CameraLog::emit("negotiate",hr,&requested);
         if(FAILED(hr)) { peer->Disconnect(); alloc.Reset(); return hr; }
         mode=requested; capabilities.clear(); downstream=peer; input=sink;
         return S_OK;
@@ -104,6 +113,7 @@ class Capture final : public IPin, public IAMStreamConfig, public IKsPropertySet
         bool announced=false;
         try {
             PixelWriter writer(mode);
+            CameraLog::emit("writer",writer.ready()?S_OK:E_FAIL,&mode);
             started.set_value(writer.ready()?S_OK:VFW_E_TYPE_NOT_ACCEPTED);
             announced=true;
             while(writer.ready() && WaitForSingleObject(quit,0)==WAIT_TIMEOUT) {
@@ -121,7 +131,7 @@ class Capture final : public IPin, public IAMStreamConfig, public IKsPropertySet
                 if(FAILED(alloc->GetBuffer(&sample,nullptr,nullptr,0))) break;
                 BYTE* buf=nullptr;
                 if(FAILED(sample->GetPointer(&buf)) || sample->GetSize()<(LONG)mode.size()) break;
-                DWORD used=source.draw(buf,mode,writer);
+                DWORD used=source.draw(buf,mode,writer,previous<0);
                 if(!used || FAILED(sample->SetActualDataLength(LONG(used))))break;
                 REFERENCE_TIME t=0;
                 if(clock && SUCCEEDED(clock->GetTime(&t))) t-=base;
@@ -132,9 +142,12 @@ class Capture final : public IPin, public IAMStreamConfig, public IKsPropertySet
                 sample->SetSyncPoint(TRUE);
                 sample->SetPreroll(FALSE);
                 sample->SetDiscontinuity(previous<0 || t-previous>mode.interval*2);
+                bool first=previous<0;
                 previous=t;
                 if(WaitForSingleObject(quit,0)!=WAIT_TIMEOUT) break;
-                if(input->Receive(sample.Get())!=S_OK) break;
+                HRESULT received=input->Receive(sample.Get());
+                if(first || received!=S_OK)CameraLog::emit("receive",received,&mode,used);
+                if(received!=S_OK)break;
             }
         } catch(...) {
             if(!announced)started.set_value(E_FAIL);
@@ -144,9 +157,10 @@ class Capture final : public IPin, public IAMStreamConfig, public IKsPropertySet
         if(SUCCEEDED(com))CoUninitialize();
     }
 public:
-    explicit Capture(IBaseFilter* filter):owner(filter),mode(source.preferred()) {}
+    explicit Capture(IBaseFilter* filter):owner(filter),mode(source.preferred()) {CameraLog::emit("created",S_OK,&mode,source.selfie());}
     ~Capture(){ stop(); if(quit) CloseHandle(quit); }
     HRESULT play(IReferenceClock* clock,REFERENCE_TIME base) {
+        CameraLog::emit("run",S_OK,&mode,alloc?1:0);
         if(!quit) return E_FAIL;
         if(!alloc) return S_OK;
         playing=true;
@@ -172,6 +186,7 @@ public:
     void pause(){playing=false;}
     void stop() {
         if(!worker.joinable()) return;
+        CameraLog::emit("stop",S_OK,&mode);
         playing=false;
         SetEvent(quit);
         alloc->Decommit();
@@ -192,6 +207,7 @@ public:
         AddRef();return S_OK;
     }
     STDMETHODIMP Connect(IPin* peer,const AM_MEDIA_TYPE* proposed) override {
+        CameraLog::emit("connect",S_OK,nullptr,proposed?proposed->cbFormat:0,proposed?proposed->subtype.Data1:0);
         if(!peer) return E_POINTER;
         if(downstream) return VFW_E_ALREADY_CONNECTED;
         if(proposed && proposed->pbFormat) return offer(peer,proposed);
@@ -259,13 +275,18 @@ public:
         if(worker.joinable()) return VFW_E_NOT_STOPPED;
         if(downstream) return VFW_E_ALREADY_CONNECTED;
         Format f;
-        if(mt && !f.parse(mt,Format::Context::Configuration)) return VFW_E_INVALIDMEDIATYPE;
+        if(mt && !f.parse(mt,Format::Context::Configuration)){
+            CameraLog::emit("config rejected",VFW_E_INVALIDMEDIATYPE,nullptr,mt->cbFormat,mt->subtype.Data1);
+            return VFW_E_INVALIDMEDIATYPE;
+        }
+        CameraLog::emit("set format",S_OK,mt?&f:nullptr);
         mode=mt?f:source.preferred();capabilities.clear();return S_OK;
     }
-    STDMETHODIMP GetFormat(AM_MEDIA_TYPE** mt) override {return mode.allocate(mt);}
+    STDMETHODIMP GetFormat(AM_MEDIA_TYPE** mt) override {CameraLog::emit("get format",S_OK,&mode);return mode.allocate(mt);}
     STDMETHODIMP GetNumberOfCapabilities(int* n,int* size) override {
         if(!n || !size)return E_POINTER;
-        *n=(int)modes().size();*size=sizeof(VIDEO_STREAM_CONFIG_CAPS);return S_OK;
+        *n=(int)modes().size();*size=sizeof(VIDEO_STREAM_CONFIG_CAPS);
+        CameraLog::emit("capabilities",S_OK,&mode,*n);return S_OK;
     }
     STDMETHODIMP GetStreamCaps(int index,AM_MEDIA_TYPE** mt,BYTE* caps) override {
         if(!caps || !mt)return E_POINTER;
@@ -277,7 +298,8 @@ public:
         c.InputSize=c.MinCroppingSize=c.MaxCroppingSize=c.MinOutputSize=c.MaxOutputSize={f.w,f.h};
         c.CropGranularityX=c.CropGranularityY=c.OutputGranularityX=c.OutputGranularityY=1;
         c.CropAlignX=c.CropAlignY=1;
-        c.MinFrameInterval=std::max(f.fastest(),std::min<REFERENCE_TIME>(83333,mode.interval));
+        // Desktop tracking should not negotiate 120 fps from a 30 fps profile.
+        c.MinFrameInterval=source.selfie()?f.interval:std::max(f.fastest(),std::min<REFERENCE_TIME>(83333,mode.interval));
         c.MaxFrameInterval=10000000;
         c.MinBitsPerSecond=f.pixel->compressed()?0:(LONG)(f.size()*8);
         c.MaxBitsPerSecond=(LONG)std::min<LONGLONG>(LONG_MAX,f.size()*80000000LL/c.MinFrameInterval);
@@ -387,6 +409,43 @@ std::wstring keyFor(bool category) {
     if(category) path+=L"{860BB310-5D01-11D0-BD3B-00A0C911CE86}\\Instance\\";
     return path+id;
 }
+// Serialize the capture pin using the Windows Filter Mapper. RegisterFilter
+// writes through HKCR, whereas this camera is deliberately scoped to HKCU.
+// Modern SDKs no longer ship the optional Fil_data.h header.
+struct __declspec(uuid("97F7C4D4-547B-4A5F-8332-536430AD2E4D")) FilterData : IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE ParseFilterData(BYTE*,ULONG,BYTE**)=0;
+    virtual HRESULT STDMETHODCALLTYPE CreateFilterData(REGFILTER2*,BYTE**,ULONG*)=0;
+};
+HRESULT pinMetadata(BYTE** data,ULONG* size){
+    ComPtr<FilterData> writer;
+    CHECK(CoCreateInstance(CLSID_FilterMapper2,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&writer)));
+    REGPINTYPES type{&MEDIATYPE_Video,&GUID_NULL};
+    REGFILTERPINS2 pin{};
+    pin.dwFlags=REG_PINFLAG_B_OUTPUT;
+    pin.cInstances=1;
+    pin.nMediaTypes=1;
+    pin.lpMediaType=&type;
+    pin.clsPinCategory=&PIN_CATEGORY_CAPTURE;
+    REGFILTER2 filter{};
+    filter.dwVersion=2;
+    filter.dwMerit=MERIT_DO_NOT_USE;
+    filter.cPins2=1;
+    filter.rgPins2=&pin;
+    return writer->CreateFilterData(&filter,data,size);
+}
+HRESULT putPinMetadata(const std::wstring& path){
+    HRESULT com=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+    if(FAILED(com) && com!=RPC_E_CHANGED_MODE)return com;
+    BYTE* bytes=nullptr;ULONG len=0;
+    HRESULT result=pinMetadata(&bytes,&len);
+    if(SUCCEEDED(result) && bytes && len){
+        auto error=RegSetKeyValueW(HKEY_CURRENT_USER,path.c_str(),L"FilterData",REG_BINARY,bytes,len);
+        result=HRESULT_FROM_WIN32(error);
+    } else if(SUCCEEDED(result))result=E_FAIL;
+    CoTaskMemFree(bytes);
+    if(SUCCEEDED(com))CoUninitialize();
+    return result;
+}
 HRESULT put(const std::wstring& path,LPCWSTR value,LPCWSTR data) {
     HKEY key{};
     auto rc=RegCreateKeyExW(HKEY_CURRENT_USER,path.c_str(),0,nullptr,0,KEY_WRITE,nullptr,&key,nullptr);
@@ -412,6 +471,7 @@ STDAPI DllGetClassObject(REFCLSID id,REFIID iid,void** pp) {
     if(!pp)return E_POINTER;
     *pp=nullptr;
     if(id!=classId)return CLASS_E_CLASSNOTAVAILABLE;
+    CameraLog::emit("class");
     auto* f=new(std::nothrow) Factory;
     if(!f)return E_OUTOFMEMORY;
     auto hr=f->QueryInterface(iid,pp);f->Release();return hr;
@@ -425,6 +485,7 @@ STDAPI DllRegisterServer(){
     CHECK(put(cls,nullptr,title));
     CHECK(put(cls+L"\\InprocServer32",nullptr,file));
     CHECK(put(cls+L"\\InprocServer32",L"ThreadingModel",L"Both"));
+    CHECK(putPinMetadata(device));
     CHECK(put(device,L"FriendlyName",title));
     return put(device,L"CLSID",id);
 }

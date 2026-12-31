@@ -10,8 +10,8 @@ using Microsoft.Win32;
 
 [assembly:System.Reflection.AssemblyTitle("VeilLink")]
 [assembly:System.Reflection.AssemblyProduct("VeilLink")]
-[assembly:System.Reflection.AssemblyVersion("0.1.2.0")]
-[assembly:System.Reflection.AssemblyFileVersion("0.1.2.0")]
+[assembly:System.Reflection.AssemblyVersion("0.1.3.0")]
+[assembly:System.Reflection.AssemblyFileVersion("0.1.3.0")]
 namespace VeilLink {
     internal static class Platform {
         [DllImport("user32.dll")] internal static extern bool RegisterHotKey(IntPtr h,int id,uint flags,uint key);

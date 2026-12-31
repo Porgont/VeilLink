@@ -1,6 +1,6 @@
 # 构建和验证
 
-VeilLink Windows 0.1.2 和 Android 0.1.0 面向 Android 10 及以上版本与 Windows 11 x64。以下命令在 Windows 的 PowerShell 7 中从仓库根目录运行。首次构建需要联网获取带固定校验值的 ZXing 和 libyuv。软件日常运行无需这两处下载源。
+VeilLink Windows 0.1.3 和 Android 0.1.0 面向 Android 10 及以上版本与 Windows 11 x64。以下命令在 Windows 的 PowerShell 7 中从仓库根目录运行。首次构建需要联网获取带固定校验值的 ZXing 和 libyuv。软件日常运行无需这两处下载源。
 
 ## 构建
 
@@ -23,6 +23,16 @@ Android 端设置 `JAVA_HOME` 指向 JDK 17 或以上版本，`ANDROID_HOME` 指
 在 Windows 构建完成后，可单独执行 `./tests/CameraFormats.ps1`。它直接加载 32 位和 64 位相机 DLL，测试格式协商。不会注册设备、启动采集图或读取像素。也可传入 `-CameraDirectory` 验证解压后的发布包。
 
 使用 `./tests/CameraFormats.ps1 -Pixels` 追加 32 位和 64 位的合成画面测试，需要 Python 3.8+ 和 PATH 中的 FFmpeg。测试直接编译相机源文件，使用独立共享内存和 DirectShow 测试接收引脚，检查图像、帧长、时间戳、过期、黑屏、按进程限制和恢复。具体覆盖见 [格式表](Formats.md)。
+
+Windows 0.1.3 的合成画面测试还会检查 VRChat 兼容档位。64 位构建提供 ObsOutputTest，用独立的测试通道验证 20 帧和 30 帧的 NV12 输出、画面方向、色度、重复启动、程序限制、过期处理、停止清屏和快速重连。它不占用系统的 OBS 虚拟相机，也无需安装 OBS Studio。
+
+```powershell
+$buildRoot = if ($env:VEILLINK_WORK) { $env:VEILLINK_WORK } else { '.build' }
+cmake --build "$buildRoot/native-x64" --config Release --target ObsOutputTest
+& "$buildRoot/bin/ObsOutputTest.exe"
+```
+
+需要排查原生相机打不开时，运行 `python tests/camera_events.py --seconds 90`，期间重新打开 VeilLink Camera。脚本输出本机进程编号、打开和协商步骤、格式、首帧状态和错误码。工具只使用临时共享内存，不保存画面、声音或路径。若组件没有收到请求，监视器也不会记下事件。该工具无法诊断第三方相机。
 
 UiCheck 在独立的测试组件中检查设置、NV12 首选项的保存和重启恢复，使用随机的回环端口。运行其余涉及正式视频通道的测试前请先退出运行中的 VeilLink。测试使用独立的配对数据、回环地址、合成音视频或模拟器。端口 47382 需要空闲。
 

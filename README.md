@@ -2,9 +2,11 @@
 
 把 Android 手机当作 Windows 的摄像头、麦克风，或同时使用两者。适合已有面捕软件、直播时希望隐藏真人画面的用户。VeilLink 只负责传送音视频。
 
-**[下载 0.1.2 预览版](https://github.com/Porgont/VeilLink/releases/tag/v0.1.2)**　·　[中文上手指南](docs/Quickstart.md)　·　[构建和测试](docs/Development.md)
+**[下载 0.1.3 预览版](https://github.com/Porgont/VeilLink/releases/tag/v0.1.3)**　·　[中文上手指南](docs/Quickstart.md)　·　[构建和测试](docs/Development.md)
 
-**Windows 0.1.2** 增加了「设置」→「首选格式」，支持 NV12、NV21、NV16、NV61、NV24、NV42、NV11、MJPEG 和更多格式。建议面捕先用「自动」。保留 Unity 采集修复，手机端继续用 Android 0.1.0，无需重新配对。请参阅 [升级与 VRChat 设置](docs/Quickstart.md#vrchat-自拍面捕) 和 [完整格式表](docs/Formats.md)。
+**Windows 0.1.3** 为 VRChat 增加了 640 × 480 的 30 帧和 20 帧档位，手机竖屏也可使用。如果游戏仍打不开 VeilLink Camera，可使用随包附带的 `VeilLink-OBS.exe`，通过已安装的 OBS Virtual Camera 输出。手机端沿用 Android 0.1.0，无需重新配对。请参阅 [升级与 VRChat 设置](docs/Quickstart.md#vrchat-自拍面捕) 和 [完整格式表](docs/Formats.md)。
+
+**直播时优先使用带程序限制的 VeilLink Camera。** OBS 兼容输出是共享相机，其他应用也能读取真人画面。有程序限制时，兼容工具会拒绝开启。
 
 <p>
   <img src="docs/images/desktop.png" alt="Windows 白色接收面板，只显示连接状态、解码信息和左右声道电平" height="423">
@@ -41,7 +43,7 @@
 ## 项目结构
 
 - `android/` 包含手机端原生 Java 应用、相机和录音采集、扫码、传输和本机可选取景。
-- `windows/client/` 包含 C# 接收端、托盘、配对和音视频队列。原生解码与音频输出在 `windows/core/`，虚拟相机在 `windows/filter/`。
+- `windows/client/` 包含 C# 接收端、托盘、配对和音视频队列。原生解码与音频输出在 `windows/core/`，虚拟相机在 `windows/filter/`，可选的 OBS 兼容工具在 `windows/bridge/`。
 - `tools/` 与 `tests/` 包含构建、打包和回归测试脚本。第三方组件见 [THIRD_PARTY.md](THIRD_PARTY.md)。
 
 预览版已完成模拟器与合成音视频测试。实体机镜头、USB 网络共享、虚拟音频驱动和具体面捕软件仍需按实际环境验证。

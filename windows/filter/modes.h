@@ -254,6 +254,22 @@ struct Format {
     }
 };
 
+// Prefer a conventional 4:3 webcam even when the phone sends portrait video.
+// VRChat's desktop tracker needs a small set of capture sizes. Keep the first
+// three formats that Unity can negotiate without a third-party decoder.
+inline Format selfieDefault(){return {640,480,333333,&pixelTypes[1]};}
+inline std::vector<Format> selfieModes(const Format& first){
+    std::vector<Format> formats{first};
+    constexpr int sizes[][3]={{640,480,30},{640,480,20},{800,600,30},{320,240,15},{176,144,5},{1280,960,30}};
+    for(const auto& res:sizes){
+        for(const auto* spec:{&pixelTypes[1],&pixelTypes[0],&pixelTypes[2]}){
+            if(res[0]==first.w && res[1]==first.h && spec==first.pixel && 10000000/res[2]==first.interval)continue;
+            formats.push_back({res[0],res[1],10000000/res[2],spec});
+        }
+    }
+    return formats;
+}
+
 inline std::vector<Format> available(const Format& first){
     static constexpr int modes[][2]={{1280,720},{640,480},{1920,1080},{720,1280},{1080,1920},{640,360},
         {960,540},{854,480},{1280,960},{2560,1440},{3840,2160},{800,600},{320,240},{176,144},{480,640}};

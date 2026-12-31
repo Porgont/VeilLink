@@ -151,7 +151,27 @@ void capture(IClassFactory* factory,Bus& bus,Format f,bool dump){
     }
 }
 
+void checkSelfie(){
+    auto first=selfieDefault();
+    EXPECT(first.w==640 && first.h==480 && first.interval==333333 && first.subtype()==MEDIASUBTYPE_YUY2);
+    auto modes=selfieModes(first);
+    EXPECT(modes.size()==18);
+    constexpr int profiles[][3]={{640,480,30},{640,480,20},{800,600,30},{320,240,15},{176,144,5},{1280,960,30}};
+    for(auto& p:profiles)for(auto spec:{&pixelTypes[0],&pixelTypes[1],&pixelTypes[2]}){
+        EXPECT(std::count_if(modes.begin(),modes.end(),[&](const Format& f){
+            return f.w==p[0] && f.h==p[1] && f.interval==10000000/p[2] && f.pixel==spec;
+        })==1);
+    }
+    for(auto& f:modes){
+        Type mt;Format parsed;
+        EXPECT(f.make(&mt)==S_OK && parsed.parse(&mt));
+        EXPECT(parsed.interval==f.interval && parsed.pixel==f.pixel && parsed.size()==f.size());
+    }
+    std::fprintf(stderr,"Selfie profiles passed for 6 modes and 3 pixel types\n");
+}
+
 void test(bool dump){
+    checkSelfie();
     Mapping map;
     EXPECT(std::wstring(busName).find(L"Local\\VeilLink.Test.Camera.")==0);
     EXPECT(map.open(true));

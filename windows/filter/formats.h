@@ -1,5 +1,6 @@
 #pragma once
 #include "pixels.h"
+#include "diagnostics.h"
 #include <dshow.h>
 #include <dvdmedia.h>
 #include <libyuv.h>
@@ -73,8 +74,13 @@ public:
         const DWORD size=GetModuleFileNameW(nullptr,process,1024);
         if(!size || size>=1024)process[0]=0;
     }
+    bool selfie() const {
+        const auto name=wcsrchr(process,L'\\');
+        return _wcsicmp(name?name+1:process,L"VRChat.exe")==0;
+    }
     Format preferred() {
-        Format f;
+        const bool vr=selfie();
+        Format f=vr?selfieDefault():Format{};
         if(!map.open(false))return f;
         auto& b=*map.bus;
         for(int i=0;i<4;++i){
@@ -84,7 +90,7 @@ public:
             bool current=b.enabled && GetTickCount()-b.tick<=expiryMs;
             MemoryBarrier();
             if(b.seq!=seq || b.tag!=version)continue;
-            if(current && dimensions(w,h)){
+            if(!vr && current && dimensions(w,h)){
                 f.w=int(w);f.h=int(h);f.interval=10000000/std::clamp(fps,1u,480u);
             }
             if(choice)for(const auto& p:pixelTypes){
@@ -96,9 +102,13 @@ public:
         }
         return f;
     }
-    DWORD draw(BYTE* dest,const Format& f,PixelWriter& writer) {
+    DWORD draw(BYTE* dest,const Format& f,PixelWriter& writer,bool first=false) {
         int sw=0,sh=0; DWORD tick=0,epoch=0;
-        if(!snapshot(sw,sh,tick,epoch)) return writer.black(dest);
+        if(!snapshot(sw,sh,tick,epoch)){
+            if(first)CameraLog::emit("black",S_FALSE,&f,map.bus?(!allowed(*map.bus)?2:3):1);
+            return writer.black(dest);
+        }
+        if(first)CameraLog::emit("source",S_OK,&f,MAKELONG(sw,sh));
         auto* y=copy.data();
         const int n=f.w*f.h, sn=sw*sh;
         if(sw!=f.w || sh!=f.h) {
