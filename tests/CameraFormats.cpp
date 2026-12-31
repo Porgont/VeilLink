@@ -45,7 +45,7 @@ void test(HMODULE dll){
     EXPECT(config->GetNumberOfCapabilities(&count,&bytes)==S_OK);
     EXPECT(count>0 && bytes==sizeof(VIDEO_STREAM_CONFIG_CAPS));
 
-    const Mode requested[]={{800,600,30},{640,480,20},{320,240,15},{176,144,5},{1280,720,30},{1920,1080,60}};
+    const Mode requested[]={{640,480,20},{800,600,30},{320,240,15},{176,144,5},{1280,720,30},{1920,1080,60}};
     for(const auto& item:requested){
         bool advertised=false;
         for(int i=0;i<count;++i){
