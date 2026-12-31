@@ -4,6 +4,8 @@
 #include <stdint.h>
 #include <cstring>
 #include <string>
+#include <vector>
+#include "bus.h"
 
 namespace veil::systemcam {
 // A software camera for the Windows 11 Camera Frame Server. Only the small
@@ -11,21 +13,50 @@ namespace veil::systemcam {
 inline constexpr CLSID sourceId={0x9c3c1c25,0x9733,0x4b48,{0xb5,0x12,0x9f,0xd5,0x22,0x79,0x91,0x59}};
 inline constexpr GUID channelKey={0x73e5b189,0x66cc,0x483f,{0x93,0x91,0x3e,0x9d,0x43,0xab,0xd5,0x3e}};
 inline constexpr GUID rateKey={0x7e808dcc,0xf550,0x4b10,{0x84,0x2e,0xae,0xd1,0x87,0x15,0x39,0x1d}};
-inline constexpr int width=640,height=480,area=width*height,frameBytes=area*3/2;
+inline constexpr GUID sizeKey={0x462d36a2,0x83b0,0x4d49,{0x8c,0x6a,0x8b,0x51,0x41,0xa9,0x39,0x58}};
 inline constexpr DWORD request=0x564C4301;
 inline constexpr DWORD maxDelay=250;
-struct Packet {
-    DWORD magic=0;
-    DWORD tick=0;
-    BYTE data[frameBytes];
-    void blank() noexcept {
-        magic=0;tick=0;
-        memset(data,16,area);
-        memset(data+area,128,area/2);
+
+// Freeze dimensions and cadence for a single Windows device lifetime. Never
+// allocate from an unvalidated activation attribute or a client-provided size.
+struct VideoMode {
+    UINT32 width=640,height=480,fps=20;
+    bool valid() const noexcept {
+        return dimensions(width,height) && fps>0 && fps<=(area()>2560*1440?60u:120u);
     }
-    bool ready() const noexcept {return magic==request && GetTickCount()-tick<=maxDelay;}
+    UINT32 area() const noexcept {return width*height;}
+    UINT32 frameBytes() const noexcept {return area()*3/2;}
+    UINT32 wireBytes() const noexcept {return frameBytes()+2*sizeof(DWORD);}
 };
-static_assert(sizeof(Packet)==frameBytes+8);
+
+// Preserve the original 0.1.4 wire format at 640 x 480. Only the payload
+// length varies. Each side computes it from the same negotiated mode.
+class Packet {
+    std::vector<BYTE> bytes;
+    const UINT32 pixels;
+public:
+    explicit Packet(VideoMode mode):bytes(mode.wireBytes()),pixels(mode.area()){}
+    Packet(const Packet&)=delete;
+    Packet& operator=(const Packet&)=delete;
+    ~Packet(){SecureZeroMemory(bytes.data(),bytes.size());}
+    BYTE* wire() noexcept {return bytes.data();}
+    DWORD length() const noexcept {return static_cast<DWORD>(bytes.size());}
+    BYTE* data() noexcept {return wire()+2*sizeof(DWORD);}
+    const BYTE* data() const noexcept {return bytes.data()+2*sizeof(DWORD);}
+    void stamp(DWORD tick) noexcept {
+        const DWORD hdr[]={request,tick};
+        memcpy(wire(),hdr,sizeof(hdr));
+    }
+    void blank() noexcept {
+        memset(wire(),0,2*sizeof(DWORD));
+        memset(data(),16,pixels);memset(data()+pixels,128,pixels/2);
+    }
+    bool ready() const noexcept {
+        DWORD hdr[2]{};
+        memcpy(hdr,bytes.data(),sizeof(hdr));
+        return hdr[0]==request && GetTickCount()-hdr[1]<=maxDelay;
+    }
+};
 
 inline std::wstring pipeName(const GUID& id){
     if(id==GUID_NULL)return {};
@@ -80,7 +111,7 @@ public:
                 OPEN_EXISTING,FILE_FLAG_OVERLAPPED|SECURITY_SQOS_PRESENT|SECURITY_ANONYMOUS,nullptr));
             if(pipe.valid() &&
                transfer(pipe.h,event.h,true,&word,sizeof(word),25,stop) &&
-               transfer(pipe.h,event.h,false,&packet,sizeof(packet),75,stop)){
+               transfer(pipe.h,event.h,false,packet.wire(),packet.length(),100,stop)){
                 if(!packet.ready())packet.blank();
                 return;
             }

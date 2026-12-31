@@ -17,6 +17,9 @@ inline const wchar_t* const busName=testName.c_str();
 constexpr wchar_t busName[] = L"Local\\VeilLink.Camera.v2.64b03d7e";
 #endif
 constexpr uint32_t version = 0x564C0002;
+// DirectShow and the optional OBS bridge (including older builds) check
+// 'version'. A different tag keeps those readers black in system mode.
+constexpr uint32_t systemVersion = 0x564C5301;
 constexpr uint32_t maxArea = 4096u * 2304;
 constexpr uint32_t expiryMs = 500;
 inline bool dimensions(uint32_t w, uint32_t h) {

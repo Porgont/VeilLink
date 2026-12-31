@@ -22,12 +22,14 @@ Mapping output;
 std::mutex publication;
 LONG generation = 0;
 DWORD preferred=0;
+DWORD route=version;
 std::wstring allowed;
 void updateScope() {
     if(!output.bus)return;
     auto& b=*output.bus;
     b.begin();
     b.enabled=0;b.tick=0;++b.privacyEpoch;
+    b.tag=route;
     b.preferred=preferred;
     wcscpy_s(b.allowed,allowed.c_str());
     b.end();
@@ -102,7 +104,7 @@ struct Decoder {
         int status=0;
         {
             std::lock_guard lock(publication);
-            if(output.bus && generation==epoch) {
+            if(output.bus && route!=0 && generation==epoch) {
                 auto& b=*output.bus;
                 b.begin();
                 auto* dst = flip?temp.data():b.planes;
@@ -111,7 +113,7 @@ struct Decoder {
                 if(!status && flip)
                     status=libyuv::I420Mirror(dst,ow,dst+n,ow/2,dst+n+n/4,ow/2,
                             b.planes,ow,b.planes+n,ow/2,b.planes+n+n/4,ow/2,ow,oh);
-                b.w=ow; b.h=oh; b.tick=GetTickCount(); b.enabled=!status; b.fps=fps;
+                b.tag=route; b.w=ow; b.h=oh; b.tick=GetTickCount(); b.enabled=route!=0 && !status; b.fps=fps;
                 b.end();
             }
         }
@@ -171,14 +173,19 @@ API HRESULT vl_start() {
 }
 #ifdef VEILLINK_TEST_BUS
 // Only UiTestCore can populate this process-local mapping with a synthetic frame.
+API DWORD vl_test_route(){
+    std::lock_guard lock(publication);
+    if(!output.bus || !output.bus->enabled)return 0;
+    return output.bus->tag==version?1:output.bus->tag==systemVersion?2:0;
+}
 API BOOL vl_test_frame(){
     std::lock_guard lock(publication);
     if(!output.bus)return FALSE;
     auto& b=*output.bus;
     b.begin();
-    b.w=640;b.h=480;b.fps=30;
+    b.w=1280;b.h=720;b.fps=60;
     memset(b.planes,128,b.w*b.h*3/2);
-    b.enabled=1;b.tick=GetTickCount();
+    b.tag=route;b.enabled=route!=0;b.tick=GetTickCount();
     b.end();
     return TRUE;
 }
@@ -195,6 +202,19 @@ API void vl_prefer(DWORD subtype){
         output.bus->preferred=preferred;
         output.bus->end();
     }
+}
+// Change the camera consumer without resetting the decoder, phone or audio.
+// Every change ends any existing publisher, even between adjacent frames.
+API HRESULT vl_route(DWORD next){
+    if(next>2)return E_INVALIDARG;
+    std::lock_guard lock(publication);
+    const DWORD tag=next==1?version:next==2?systemVersion:0;
+    if(route!=tag){
+        route=tag;
+        if(route==0 && output.bus)output.bus->clear();
+        updateScope();
+    }
+    return S_OK;
 }
 API HRESULT vl_target(const wchar_t* path) {
     if(!path || wcslen(path)>=1024)return E_INVALIDARG;

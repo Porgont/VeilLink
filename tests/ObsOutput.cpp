@@ -59,6 +59,8 @@ void test(){
     ObsOutput out;
     TEST(out.open(true)==S::NoSource);
     feed(bus,720,1280);
+    bus.tag=systemVersion;TEST(out.open(true)==S::NoSource);
+    bus.tag=version;
     wcscpy_s(bus.allowed,L"protected");TEST(out.open(true)==S::Restricted);
     bus.allowed[0]=0;
     {

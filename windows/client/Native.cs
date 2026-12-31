@@ -29,6 +29,7 @@ namespace VeilLink {
         }
         [DllImport(Dll, CharSet=CharSet.Unicode, ExactSpelling=true,CallingConvention=CallingConvention.Cdecl)]
         internal static extern int vl_target(string allowedProgram);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int vl_route(uint mode);
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern void vl_reset_decoder();
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern void vl_stop();
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int vl_video(

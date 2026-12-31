@@ -29,17 +29,24 @@ public:
         if(settings)VL_TRY(settings->CopyAllItems(attributes.Get()));
         GUID channel{};
         attributes->GetGUID(channelKey,&channel);
-        UINT32 fps=MFGetAttributeUINT32(attributes.Get(),rateKey,20)==30?30:20;
+        VideoMode mode;
+        auto sizeResult=MFGetAttributeSize(attributes.Get(),sizeKey,&mode.width,&mode.height);
+        if(sizeResult==MF_E_ATTRIBUTENOTFOUND)mode=VideoMode{}; // 0.1.4 receiver
+        else if(FAILED(sizeResult))return MF_E_INVALIDMEDIATYPE;
+        auto rateResult=attributes->GetUINT32(rateKey,&mode.fps);
+        if(rateResult==MF_E_ATTRIBUTENOTFOUND)mode.fps=20;
+        else if(FAILED(rateResult))return MF_E_INVALIDMEDIATYPE;
+        if(!mode.valid())return MF_E_INVALIDMEDIATYPE;
         ComPtr<IMFSensorProfileCollection> profiles;
         ComPtr<IMFSensorProfile> legacy;
         VL_TRY(MFCreateSensorProfileCollection(&profiles));
         VL_TRY(MFCreateSensorProfile(KSCAMERAPROFILE_Legacy,0,nullptr,&legacy));
-        VL_TRY(legacy->AddProfileFilter(0,L"((RES==;FRT<=30,1;SUT==))"));
+        VL_TRY(legacy->AddProfileFilter(0,L"((RES==;FRT<=120,1;SUT==))"));
         VL_TRY(profiles->AddProfile(legacy.Get()));
         VL_TRY(attributes->SetUnknown(MF_DEVICEMFT_SENSORPROFILE_COLLECTION,profiles.Get()));
         VL_TRY(MFCreateEventQueue(&events));
         stream.Attach(new Stream);
-        VL_TRY(stream->init(channel,fps));
+        VL_TRY(stream->init(channel,mode));
         ComPtr<IMFStreamDescriptor> d;
         VL_TRY(stream->GetStreamDescriptor(&d));
         VL_TRY(MFCreatePresentationDescriptor(1,d.GetAddressOf(),&presentation));

@@ -16,39 +16,78 @@ namespace VeilLink {
         [DllImport("VeilCore.dll",CallingConvention=CallingConvention.Cdecl)]
         static extern bool vl_test_frame();
 
+        [DllImport("VeilCore.dll",CallingConvention=CallingConvention.Cdecl)]
+        static extern uint vl_test_route();
+
         static void CheckCamera(Dashboard app,string dir){
             var camera=app.windowsCamera;
             void Await(WindowsCamera.Status state,bool active){
                 if(!SpinWait.SpinUntil(()=>camera.Active==active && camera.Current==state,3000))
                     throw new Exception("Camera expected "+state+", got "+camera.Current+" "+camera.Error.ToString("X8"));
             }
-            void Frame(){
+            void Frame(uint route=2){
                 if(!vl_test_frame())throw new Exception("Test video bus unavailable");
+                if(vl_test_route()!=route)throw new Exception("Camera routes overlap or are inactive");
+                app.media.Width=1280;app.media.Height=720;app.media.ConfiguredFps=60;
+                app.media.LastVideo=EnvironmentTick.Now;
+                app.UpdateView();
             }
+            Button FindButton(string text){return app.Controls.OfType<Button>().Single(b=>b.Text==text);}
+            void Click(string text){
+                app.Show();Application.DoEvents();app.UpdateView();
+                var button=FindButton(text);
+                if(!button.Enabled || !button.Visible)throw new Exception("Can't press "+text);
+                button.PerformClick();Application.DoEvents();
+                if(Application.OpenForms.Count!=1)throw new Exception("Camera opened a separate window");
+                app.Hide();
+            }
+            ComboBox Pick(string name){return app.Controls.OfType<ComboBox>().Single(b=>b.AccessibleName==name);}
             if(!SpinWait.SpinUntil(()=>vl_test_preference()!=uint.MaxValue,2000))
                 throw new Exception("Cannot reach the test decoder");
-            camera.Start(20);
+            Frame(1);
+            Click("停止普通输出");Frame(0);
+            Click("开启普通输出");Frame(1);
+            Click("系统相机");
+            if(camera.Active || vl_test_route()!=0)throw new Exception("Unexpected share on mode change");
+            var size=Pick("系统相机分辨率");var rate=Pick("系统相机帧率");
+            if(size.Items.Count<10 || !rate.Items.Contains("120 fps"))throw new Exception("HD modes missing");
+            size.SelectedItem="3840 × 2160";
+            if(rate.Items.Contains("120 fps") || !rate.Items.Contains("60 fps"))throw new Exception("UHD FPS");
+            size.SelectedItem="1280 × 720";rate.SelectedItem="60 fps";
+            app.media.ClearVideo();app.UpdateView();
+            Render(app,Path.Combine(dir,"dashboard-system.png"));
+            camera.Start(new CameraMode(640,480,20));
             Await(WindowsCamera.Status.NoVideo,false);
-            Frame();camera.Start(30);Await(WindowsCamera.Status.Ready,true);
+            Frame();Click("开启系统相机");Await(WindowsCamera.Status.Ready,true);
             app.UpdateView();
+            if(size.Enabled || rate.Enabled || camera.Output.Width!=1280 || camera.Output.Rate!=60)
+                throw new Exception("Incorrect active output");
             Render(app,Path.Combine(dir,"dashboard-active.png"));
-            app.Show();Application.DoEvents();
-            app.Controls.OfType<Button>().Single(b=>b.Text=="停止系统相机").PerformClick();
-            app.Hide();
-            Await(WindowsCamera.Status.Off,false);
-            Frame();camera.Start(20);Await(WindowsCamera.Status.Ready,true);
+            Click("停止系统相机");Await(WindowsCamera.Status.Off,false);
+            app.UpdateView();
+            if(!size.Enabled || !rate.Enabled)throw new Exception("Format selection stuck");
+            size.SelectedItem="跟随手机";rate.SelectedItem="跟随手机";
+            Frame();app.media.Width=1080;app.media.Height=1920;
+            Click("开启系统相机");Await(WindowsCamera.Status.Ready,true);
+            if(camera.Output.Width!=1080 || camera.Output.Height!=1920 || camera.Output.Rate!=60)
+                throw new Exception("Portrait follow failed");
+            Click("普通模式");
+            if(!SpinWait.SpinUntil(()=>!camera.Active,3000))throw new Exception("Mode did not stop");
+            Frame(0);Click("开启普通输出");Frame(1);Click("系统相机");
+            size.SelectedItem="1920 × 1080";rate.SelectedItem="120 fps";
+            Frame();camera.Start(new CameraMode(640,480,20));Await(WindowsCamera.Status.Ready,true);
             if(!app.SaveTarget(Application.ExecutablePath))throw new Exception("Target rejected");
             Await(WindowsCamera.Status.Restricted,false);
-            Frame();camera.Start(20);Await(WindowsCamera.Status.Restricted,false);
+            Frame();camera.Start(new CameraMode(640,480,20));Await(WindowsCamera.Status.Restricted,false);
             if(!app.SaveTarget(""))throw new Exception("Target could not be cleared");
-            Frame();camera.Start(30);Await(WindowsCamera.Status.Ready,true);
+            Frame();camera.Start(new CameraMode(640,480,30));Await(WindowsCamera.Status.Ready,true);
             app.media.ClearVideo();Frame();
             Await(WindowsCamera.Status.Cut,false);
-            Frame();camera.Start(20);Await(WindowsCamera.Status.Ready,true);
+            Frame();camera.Start(new CameraMode(640,480,20));Await(WindowsCamera.Status.Ready,true);
             Await(WindowsCamera.Status.NoVideo,false);
             Frame();
             if(camera.Active)throw new Exception("Sharing restarted without a click");
-            camera.Start(20);Await(WindowsCamera.Status.Ready,true);
+            camera.Start(new CameraMode(640,480,20));Await(WindowsCamera.Status.Ready,true);
             app.Panic();
             if(!SpinWait.SpinUntil(()=>!camera.Active,3000) || !app.IsLocked)
                 throw new Exception("Emergency cut failed to stop the camera");
@@ -77,6 +116,7 @@ namespace VeilLink {
                 var prefs=new Preferences(home);
                 prefs.Put("port",((IPEndPoint)port.LocalEndpoint).Port);
                 prefs.Put("device","off");
+                prefs.Put("cameraMode","normal");
                 port.Stop();
                 string pin;
                 const uint nv12=0x3231564e;
@@ -85,10 +125,6 @@ namespace VeilLink {
                     pin=app.pair.Pin;
                     app.UpdateView();
                     Render(app,Path.Combine(args[0],"dashboard.png"));
-                    using(var system=new WindowsCameraWindow(app.windowsCamera)){
-                        Render(system,Path.Combine(args[0],"system-camera.png"));
-                        if(app.windowsCamera.Active)throw new Exception("System camera unexpectedly started");
-                    }
                     using(var dlg=new OptionsWindow(app)){
                         var format=dlg.Controls.OfType<ComboBox>().Single(c=>c.Items.Contains("NV12"));
                         if(format.SelectedIndex!=0 || !format.Items.Contains("NV21"))
@@ -115,6 +151,10 @@ namespace VeilLink {
                            !SpinWait.SpinUntil(()=>vl_test_preference()==nv12,1500))
                             throw new Exception("Camera format lost on restart");
                     }
+                    if(app.prefs.Text("cameraMode")!="system" || app.windowsCamera.Active ||
+                       app.Controls.OfType<ComboBox>().Single(c=>c.AccessibleName=="系统相机分辨率").Text!="1920 × 1080" ||
+                       app.Controls.OfType<ComboBox>().Single(c=>c.AccessibleName=="系统相机帧率").Text!="120 fps")
+                        throw new Exception("Mode/format changed or shared on restart");
                     if(app.prefs.Text("target")!=Application.ExecutablePath)throw new Exception("Camera target lost on restart");
                     if(app.pair.Pin!=pin || !app.IsLocked || !app.host.Locked)
                         throw new Exception("Pin or lock lost");

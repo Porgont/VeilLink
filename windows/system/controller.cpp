@@ -7,7 +7,7 @@ std::atomic<DWORD> frames{0};
 std::atomic<LONG> error{S_OK};
 std::atomic<bool> running{false};
 
-State transmit(HANDLE stop,unsigned fps){
+State transmit(HANDLE stop,VideoMode mode){
 #ifdef VEILLINK_TEST_BUS
     Handle mutex{CreateMutexW(nullptr,FALSE,nullptr)};
 #else
@@ -22,7 +22,7 @@ State transmit(HANDLE stop,unsigned fps){
     } unlock{mutex.h};
     if(WaitForSingleObject(stop,0)!=WAIT_TIMEOUT)return State::Off;
     Session session;
-    State current=session.open(fps);
+    State current=session.open(mode);
     error=session.lastError();
     while(current==State::Ready || current==State::InUse){
         status=current;frames=session.count();
@@ -37,9 +37,10 @@ State transmit(HANDLE stop,unsigned fps){
 
 // Called on a dedicated receiver thread. Registration and camera removal can
 // take a while on Windows, so never block the UI or decoder on them.
-extern "C" __declspec(dllexport) int __cdecl vl_system_run(HANDLE stop,UINT32 fps){
+extern "C" __declspec(dllexport) int __cdecl vl_system_run_mode(HANDLE stop,UINT32 width,UINT32 height,UINT32 fps){
     using namespace veil::systemcam;
-    if(!stop || (fps!=20 && fps!=30))return int(State::Error);
+    const VideoMode mode{width,height,fps};
+    if(!stop || !mode.valid()){error=E_INVALIDARG;return int(State::Error);}
     if(running.exchange(true))return int(State::Busy);
     error=S_OK;frames=0;status=State::Starting;
     State finalState=State::Error;
@@ -47,7 +48,7 @@ extern "C" __declspec(dllexport) int __cdecl vl_system_run(HANDLE stop,UINT32 fp
     if(SUCCEEDED(hr)){
         hr=MFStartup(MF_VERSION);
         if(SUCCEEDED(hr)){
-            try{finalState=transmit(stop,fps);}
+            try{finalState=transmit(stop,mode);}
             catch(...){hr=E_OUTOFMEMORY;}
             MFShutdown();
         }

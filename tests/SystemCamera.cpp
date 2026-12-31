@@ -14,9 +14,9 @@ namespace {
 #define EXPECT(x) do{if(!(x))throw std::runtime_error(#x);}while(false)
 #define CHECK(x) do{HRESULT hr_=(x);if(FAILED(hr_)){fprintf(stderr,"line %d HRESULT %08lx\n",__LINE__,hr_);throw std::runtime_error(#x);}}while(false)
 
-void feed(veil::Bus& b,bool portrait){
-    int w=portrait?720:640,h=portrait?1280:480;
-    b.begin();b.tag=veil::version;b.w=w;b.h=h;b.enabled=1;b.fps=30;
+void feed(veil::Bus& b,bool portrait,VideoMode native=VideoMode{}){
+    int w=portrait?720:int(native.width),h=portrait?1280:int(native.height);
+    b.begin();b.tag=veil::systemVersion;b.w=w;b.h=h;b.enabled=1;b.fps=native.fps;
     memset(b.planes,81,w*h);memset(b.planes+w*h,90,w*h/4);memset(b.planes+w*h*5/4,240,w*h/4);
     b.tick=GetTickCount();b.end();
 }
@@ -26,13 +26,14 @@ struct Reader {
     ComPtr<IMFSourceReader> reader;
     long long previous=0;
     bool packed=false;
-    unsigned rate=20;
-    void open(IClassFactory* factory,const GUID& channel,bool yuy,unsigned hz){
-        packed=yuy;rate=hz;
+    VideoMode mode;
+    void open(IClassFactory* factory,const GUID& channel,bool yuy,VideoMode selected,bool old=false){
+        packed=yuy;mode=selected;
         ComPtr<IMFActivate> activate;
         CHECK(factory->CreateInstance(nullptr,IID_PPV_ARGS(&activate)));
         CHECK(activate->SetGUID(channelKey,channel));
-        CHECK(activate->SetUINT32(rateKey,rate));
+        CHECK(activate->SetUINT32(rateKey,mode.fps));
+        if(!old)CHECK(MFSetAttributeSize(activate.Get(),sizeKey,mode.width,mode.height));
         CHECK(activate->ActivateObject(IID_PPV_ARGS(&source)));
         ComPtr<IMFMediaSourceEx> ex;CHECK(source.As(&ex));
         ComPtr<IMFAttributes> src,st;CHECK(ex->GetSourceAttributes(&src));
@@ -56,54 +57,76 @@ struct Reader {
         CHECK(reader->GetNativeMediaType(0,packed?1:0,&mt));
         CHECK(mt->GetGUID(MF_MT_SUBTYPE,&id));
         EXPECT(id==(packed?MFVideoFormat_YUY2:MFVideoFormat_NV12));
+        UINT32 w=0,h=0,n=0,d=0,bytes=0,stride=0;
+        CHECK(MFGetAttributeSize(mt.Get(),MF_MT_FRAME_SIZE,&w,&h));
+        CHECK(MFGetAttributeRatio(mt.Get(),MF_MT_FRAME_RATE,&n,&d));
+        CHECK(mt->GetUINT32(MF_MT_SAMPLE_SIZE,&bytes));
+        CHECK(mt->GetUINT32(MF_MT_DEFAULT_STRIDE,&stride));
+        EXPECT(w==mode.width && h==mode.height && n==mode.fps && d==1);
+        EXPECT(bytes==(packed?mode.area()*2:mode.frameBytes()) && stride==mode.width*(packed?2:1));
+        UINT32 avg=0;
+        if(UINT64(bytes)*8*mode.fps>MAXDWORD)EXPECT(FAILED(mt->GetUINT32(MF_MT_AVG_BITRATE,&avg)));
+        else{CHECK(mt->GetUINT32(MF_MT_AVG_BITRATE,&avg));EXPECT(avg==bytes*8*mode.fps);}
         CHECK(reader->SetCurrentMediaType(0,nullptr,mt.Get()));
     }
     void check(bool blank,bool portrait){
+        const int width=int(mode.width),height=int(mode.height),area=int(mode.area()),frameBytes=int(mode.frameBytes());
         DWORD flags=0;long long time=0,duration=0;ComPtr<IMFSample> sample;
         CHECK(reader->ReadSample(0,0,nullptr,&flags,&time,&sample));
         EXPECT(sample && !(flags&(MF_SOURCE_READERF_ENDOFSTREAM|MF_SOURCE_READERF_ERROR)));
-        CHECK(sample->GetSampleDuration(&duration));EXPECT(duration==10000000/rate);
+        CHECK(sample->GetSampleDuration(&duration));EXPECT(duration==10000000/mode.fps);
         EXPECT(time>previous);previous=time;
         ComPtr<IMFMediaBuffer> buf;
         CHECK(sample->ConvertToContiguousBuffer(&buf));
         DWORD length=0;BYTE* p=nullptr;
         CHECK(buf->Lock(&p,nullptr,&length));
-        std::vector<BYTE> v(p,p+length);
-        CHECK(buf->Unlock());
+        struct Unlock {
+            IMFMediaBuffer* buffer;
+            ~Unlock(){buffer->Unlock();}
+        } unlock{buf.Get()};
+        const BYTE* v=p;
         EXPECT(length==DWORD(packed?2*area:frameBytes));
-        int mid=width*(height/2)+width/2,uv=area+width*(height/4)+width/2;
+        int mid=width*(height/2)+((width/2)&~1),uv=area+width*(height/4)+((width/2)&~1);
         int y=v[packed?2*mid:mid],u=v[packed?mid*2+1:uv],cr=v[packed?mid*2+3:uv+1];
         if(blank){
             EXPECT(y==16 && u==128 && cr==128);
-            for(size_t i=0;i<v.size();++i)
+            for(size_t i=0;i<length;++i)
                 EXPECT(v[i]==(packed?((i&1)?128:16):(i<area?16:128)));
         }else{
             if(abs(y-81)>1)fprintf(stderr,"Got YUV %d %d %d edge %d\n",y,u,cr,v[0]);
             EXPECT(abs(y-81)<=1 && abs(u-90)<=1 && abs(cr-240)<=1);
             EXPECT(portrait?v[0]==16:v[0]==81);
+            if(!portrait){
+                EXPECT(v[length-1]==240);
+                if(packed)EXPECT(v[length-2]==81);
+            }
         }
     }
     ~Reader(){reader.Reset();if(source)source->Shutdown();}
 };
 
-void exercise(IClassFactory* factory,veil::Bus& bus,bool yuy,unsigned rate,bool portrait){
+void exercise(IClassFactory* factory,veil::Bus& bus,bool yuy,VideoMode mode,bool portrait,bool old=false){
+    unsigned rate=mode.fps;
     GUID channel{};CHECK(CoCreateGuid(&channel));
     Publisher output;
-    feed(bus,portrait);
-    EXPECT(output.open(channel)==State::Ready);
+    feed(bus,portrait,mode);
+    EXPECT(output.open(channel,mode)==State::Ready);
     {
         Publisher duplicate;
         EXPECT(duplicate.open(channel)==State::Busy);
     }
-    Reader r;r.open(factory,channel,yuy,rate);
-    printf("Opened %s %u fps, %s input\n",yuy?"YUY2":"NV12",rate,portrait?"portrait":"landscape");
+    Reader r;r.open(factory,channel,yuy,mode,old);
+    printf("Opened %s %ux%u %u fps, %s input%s\n",yuy?"YUY2":"NV12",mode.width,mode.height,
+        rate,portrait?"letterboxed":"native",old?" (0.1.4)":"");
+    feed(bus,portrait,mode);r.check(false,portrait);
+    const int samples=(rate==120 || (!yuy && rate==60 && (mode.width==1280 || mode.width==3840)))?int(rate):7;
     auto start=std::chrono::steady_clock::now();
-    for(int i=0;i<7;i++){
-        feed(bus,portrait);r.check(false,portrait);
+    for(int i=0;i<samples;i++){
+        feed(bus,portrait,mode);r.check(false,portrait);
     }
     auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-start).count();
-    printf("7 samples in %lldms, %lu delivered\n",ms,output.count());
-    EXPECT(ms>=(5000/int(rate)) && ms<1400);
+    printf("%d samples in %lldms, %.1f fps, %lu delivered\n",samples,ms,samples*1000.0/std::max(1ll,ms),output.count());
+    EXPECT(ms>=((samples-2)*1000/int(rate)) && ms<4000);
     EXPECT(output.status()==State::InUse);
     if(yuy){
         bus.begin();wcscpy_s(bus.allowed,L"restricted");bus.end();
@@ -133,13 +156,31 @@ void test(HMODULE library){
     Publisher p;
     EXPECT(p.open(id)==State::NoVideo);
     feed(b,false);
+    b.tag=veil::version;EXPECT(p.open(id)==State::NoVideo);
+    b.tag=veil::systemVersion;
     b.allowed[0]=L'*';EXPECT(p.open(id)==State::Restricted);
     b.allowed[0]=0;
     b.tick=GetTickCount()-veil::expiryMs-1;EXPECT(p.open(id)==State::NoVideo);
-    for(bool packed:{false,true})for(UINT32 rate:{20u,30u})
-        exercise(factory.Get(),b,packed,rate,rate==20);
+    for(auto invalid:{VideoMode{0,480,30},VideoMode{1281,720,30},VideoMode{MAXDWORD,480,30},
+                      VideoMode{4096,4096,30},VideoMode{1920,1080,0},VideoMode{1280,720,121},VideoMode{3840,2160,120}}){
+        EXPECT(!invalid.valid() && p.open(id,invalid)==State::Error);
+        ComPtr<IMFActivate> activate;CHECK(factory->CreateInstance(nullptr,IID_PPV_ARGS(&activate)));
+        CHECK(MFSetAttributeSize(activate.Get(),sizeKey,invalid.width,invalid.height));
+        CHECK(activate->SetUINT32(rateKey,invalid.fps));
+        ComPtr<IMFMediaSource> src;
+        EXPECT(activate->ActivateObject(IID_PPV_ARGS(&src))==MF_E_INVALIDMEDIATYPE && !src);
+    }
+    for(bool packed:{false,true}){
+        for(UINT32 rate:{20u,30u})exercise(factory.Get(),b,packed,{640,480,rate},rate==20,true);
+        for(VideoMode m:{VideoMode{800,600,30},VideoMode{1280,720,60},VideoMode{720,1280,30},
+                         VideoMode{1280,960,60},VideoMode{1920,1080,120},VideoMode{1080,1920,60},
+                         VideoMode{854,480,50},VideoMode{2560,1440,60},VideoMode{3840,2160,60}}){
+            exercise(factory.Get(),b,packed,m,false);
+        }
+        exercise(factory.Get(),b,packed,{1920,1080,60},true);
+    }
     {
-        Reader r;r.open(factory.Get(),id,false,20);
+        Reader r;r.open(factory.Get(),id,false,{640,480,20});
         r.check(true,false);
     }
     puts("Media Foundation reader, color, interval, scope, lock, restart, no input and black samples passed");

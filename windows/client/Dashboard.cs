@@ -9,14 +9,14 @@ using System.Runtime.InteropServices;
 using static VeilLink.PaintKit;
 
 namespace VeilLink {
-    internal sealed class Dashboard : ScreenForm {
+    internal sealed partial class Dashboard : ScreenForm {
         readonly string home;
         internal readonly Preferences prefs;
         internal readonly Media media=new Media();
         internal Pairing pair;
         internal Transport host;
         readonly bool sandbox;
-        readonly ActionButton panic,pairButton,cameraButton,systemButton,micButton,settings;
+        readonly ActionButton panic,pairButton,micButton,settings;
         internal readonly WindowsCamera windowsCamera=new WindowsCamera();
         NotifyIcon tray;
         readonly Timer timer=new Timer();
@@ -26,9 +26,10 @@ namespace VeilLink {
         long prev;
         double fps,left,right;
         string offline="";
-        internal Dashboard(string directory,bool test=false):base("VeilLink",504,620) {
+        internal Dashboard(string directory,bool test=false):base("VeilLink",504,715) {
             home=directory;sandbox=test;
             prefs=new Preferences(home);
+            LoadCameraRoute();
             Native.vl_prefer(prefs.CameraFormat);
             media.Gain=prefs.Number("gain",100,0,300);media.Delay=prefs.Number("delay",0,0,500);
             media.Muted=prefs.Text("muted")=="yes";
@@ -40,14 +41,9 @@ namespace VeilLink {
             Start(prefs.Number("port",Pairing.DefaultPort,1024,65535));
             settings=ButtonAt("设置",397,18,83,37,Soft,Ink,OpenSettings);
             pairButton=ButtonAt("配对手机",344,103,116,44,Mint,Deep,OpenPair,true);
-            cameraButton=ButtonAt("注册相机",344,244,116,40,Teal,Mint,CameraClick,true);
-            systemButton=ButtonAt("系统相机",344,294,116,40,Soft,Ink,()=> {
-                if(windowsCamera.Active)windowsCamera.Stop();
-                else using(var popup=new WindowsCameraWindow(windowsCamera))popup.ShowDialog(this);
-                UpdateView();
-            },true);
-            micButton=ButtonAt("麦克风设置",344,389,116,39,Soft,Ink,MicClick,true);
-            panic=ButtonAt("紧急切断",24,519,456,52,DarkRed,Red,ToggleLock);
+            BuildCameraControls();
+            micButton=ButtonAt("麦克风设置",344,484,116,39,Soft,Ink,MicClick,true);
+            panic=ButtonAt("紧急切断",24,614,456,52,DarkRed,Red,ToggleLock);
             panic.Font=Face(15*sc,true);
             if(!sandbox){
                 hotCut=Platform.RegisterHotKey(Handle,41,0x4006,(uint)Keys.F10);
@@ -56,7 +52,7 @@ namespace VeilLink {
                 menu.Items.Add("打开 VeilLink",null,(s,e)=>Restore());
                 menu.Items.Add("紧急切断并锁定",null,(s,e)=>Panic());
                 menu.Items.Add("麦克风静音",null,(s,e)=>Mute(true));
-                menu.Items.Add("停止系统相机",null,(s,e)=>windowsCamera.Stop());
+                menu.Items.Add("停止相机输出",null,(s,e)=>StopCamera());
                 menu.Items.Add(new ToolStripSeparator());
                 menu.Items.Add("退出并停止传输",null,(s,e)=>{exiting=true;Close();});
                 tray=new NotifyIcon{Icon=Icon,Text="VeilLink",Visible=true,ContextMenuStrip=menu};
@@ -154,10 +150,7 @@ namespace VeilLink {
             bool connected=host!=null && host.Connected;
             left=media.Hearing?Math.Max(left*.7,Level(media.PeakLeft)):0;
             right=media.Hearing?Math.Max(right*.7,Level(media.PeakRight)):0;
-            cameraButton.Text=camInstalled?"相机设置":"注册相机";
-            systemButton.Text=windowsCamera.Active?"停止系统相机":"系统相机";
-            systemButton.Background=windowsCamera.Active?DarkRed:Soft;
-            systemButton.Label=windowsCamera.Active?Red:Ink;
+            UpdateCameraView(now);
             micButton.Text=media.Device==""?"音频设置":media.Muted?"解除静音":"立即静音";
             pairButton.Text=host==null?"修改端口":connected?"已连接":"配对手机";
             pairButton.Enabled=(!locked || host==null) && !connected;
@@ -176,7 +169,7 @@ namespace VeilLink {
         }
         protected override void OnPaint(PaintEventArgs e) {
             base.OnPaint(e);
-            if(host==null && pair==null && offline=="")return;
+            if(cameraModeButton==null || (host==null && pair==null && offline==""))return;
             var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;
             bool connected=host!=null && host.Connected;
             bool video=media.Seeing && !locked,audio=media.Hearing && !locked && !media.Muted;
@@ -196,26 +189,18 @@ namespace VeilLink {
             T(g,connected && host.RoundTrip>=0?host.RoundTrip+" ms":"—",119,171,79,31,16,Ink,true,false,false,true);
             T(g,"视频解码",252,173,84,30,13,Muted);
             T(g,video?Math.Round(fps)+" fps":"—",326,171,132,31,16,Ink,true,true,false,true);
-            Box(g,PaintKit.Panel,24,232,456,117);
-            T(g,"虚拟摄像头",44,247,165,30,16,Ink,true);
-            bool system=windowsCamera.Active;
-            T(g,system?(windowsCamera.Current==WindowsCamera.Status.InUse?"应用读取中":"系统相机开启"):
-                camInstalled?"已注册":"未注册",187,247,134,30,13,system?Gold:camInstalled?Mint:Gold);
-            T(g,system?"VeilLink (Windows 虚拟摄像头)":"VeilLink Camera",44,278,279,25,14,Muted);
-            T(g,locked?"已锁定  ·  黑屏":media.VideoError!=""?media.VideoError:video?
-                (media.Width+" × "+media.Height+"    "+(media.Height>media.Width?"竖屏":"横屏")+"  ·  丢帧 "+media.Lost)
-                :"无视频输入  ·  输出黑屏",44,306,284,27,13,media.VideoError!=""?Red:Muted);
-            Box(g,PaintKit.Panel,24,363,456,142);
-            T(g,"手机麦克风",44,377,147,30,16,Ink,true);
+            DrawCamera(g,video);
+            Box(g,PaintKit.Panel,24,458,456,142);
+            T(g,"手机麦克风",44,472,147,30,16,Ink,true);
             string route=media.Device==""?"未接入音频线":media.Muted || locked?"已静音":audio?"输出中":"就绪";
-            T(g,route,181,377,155,30,13,media.Device==""?Gold:audio?Mint:Muted);
+            T(g,route,181,472,155,30,13,media.Device==""?Gold:audio?Mint:Muted);
             string label=media.AudioError!=""?media.AudioError:audio?
                 (media.Rate==48000?"48":"44.1")+" kHz  ·  "+(media.Channels==2?
                    (media.InChannels==0?"双声道（设备未报告）":"双声道"):"单声道")+
                 (media.Device==""?"  ·  仅电平":""):"等待音频输入";
-            T(g,label,44,408,293,27,13,Muted);
-            Meter(g,449,"L",left);Meter(g,471,"R",right);
-            T(g,!hotCut && !sandbox?"切断热键被占用，请使用上方按钮或托盘菜单":"关闭窗口后驻留托盘，右键托盘图标可退出",24,579,456,28,12,!hotCut && !sandbox?Gold:Dim,false,false,true);
+            T(g,label,44,503,293,27,13,Muted);
+            Meter(g,544,"L",left);Meter(g,566,"R",right);
+            T(g,!hotCut && !sandbox?"切断热键被占用，请使用上方按钮或托盘菜单":"关闭窗口后驻留托盘，右键托盘图标可退出",24,674,456,28,12,!hotCut && !sandbox?Gold:Dim,false,false,true);
         }
         protected override void Dispose(bool disposing){
             if(disposing && !shut){
@@ -224,6 +209,7 @@ namespace VeilLink {
                 if(hotMute)Platform.UnregisterHotKey(Handle,42);
                 if(tray!=null){tray.Visible=false;tray.Dispose();}
                 windowsCamera.Stop();host?.Dispose();media?.Dispose();pair?.Dispose();windowsCamera.Dispose();
+                cameraInstaller?.Dispose();
             }
             base.Dispose(disposing);
         }

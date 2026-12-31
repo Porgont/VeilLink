@@ -40,11 +40,14 @@ struct Counted {
     STDMETHODIMP GetEvent(DWORD flags,IMFMediaEvent** e) override {return events->GetEvent(flags,e);} \
     STDMETHODIMP QueueEvent(MediaEventType t,REFGUID g,HRESULT hr,const PROPVARIANT* v) override {return events->QueueEventParamVar(t,g,hr,v);}
 
-inline HRESULT mediaType(REFGUID subtype,UINT32 rate,IMFMediaType** result){
+inline HRESULT mediaType(REFGUID subtype,VideoMode mode,IMFMediaType** result){
     VL_OUTPUT(result);
+    if(!mode.valid() || (subtype!=MFVideoFormat_NV12 && subtype!=MFVideoFormat_YUY2))
+        return MF_E_INVALIDMEDIATYPE;
+    const auto width=mode.width,height=mode.height,rate=mode.fps;
     ComPtr<IMFMediaType> m;
     VL_TRY(MFCreateMediaType(&m));
-    const DWORD bytes=subtype==MFVideoFormat_NV12?frameBytes:area*2;
+    const DWORD bytes=subtype==MFVideoFormat_NV12?mode.frameBytes():mode.area()*2;
     VL_TRY(m->SetGUID(MF_MT_MAJOR_TYPE,MFMediaType_Video));
     VL_TRY(m->SetGUID(MF_MT_SUBTYPE,subtype));
     VL_TRY(m->SetUINT32(MF_MT_INTERLACE_MODE,MFVideoInterlace_Progressive));
@@ -52,7 +55,9 @@ inline HRESULT mediaType(REFGUID subtype,UINT32 rate,IMFMediaType** result){
     VL_TRY(m->SetUINT32(MF_MT_FIXED_SIZE_SAMPLES,TRUE));
     VL_TRY(m->SetUINT32(MF_MT_SAMPLE_SIZE,bytes));
     VL_TRY(m->SetUINT32(MF_MT_DEFAULT_STRIDE,subtype==MFVideoFormat_NV12?width:width*2));
-    VL_TRY(m->SetUINT32(MF_MT_AVG_BITRATE,bytes*8*rate));
+    // Uncompressed UHD video may exceed the optional UINT32 bitrate field.
+    const UINT64 bitrate=UINT64(bytes)*8*rate;
+    if(bitrate<=MAXDWORD)VL_TRY(m->SetUINT32(MF_MT_AVG_BITRATE,static_cast<UINT32>(bitrate)));
     VL_TRY(MFSetAttributeSize(m.Get(),MF_MT_FRAME_SIZE,width,height));
     VL_TRY(MFSetAttributeRatio(m.Get(),MF_MT_FRAME_RATE,rate,1));
     VL_TRY(MFSetAttributeRatio(m.Get(),MF_MT_PIXEL_ASPECT_RATIO,1,1));

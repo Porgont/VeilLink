@@ -23,12 +23,15 @@ const CLSID cameraId={0xb354ceb9,0xe8a3,0x4266,{0xac,0xfd,0x5a,0x57,0x2f,0xbc,0x
 #define EXPECT(cond) do{if(!(cond))throw std::runtime_error(#cond);}while(0)
 
 using Bytes=std::vector<BYTE>;
-constexpr int steps=7;
+constexpr int steps=8;
 void publish(Bus& bus,int w,int h,int step){
     // Four quadrants of studio-range red, green, blue and white.
     static constexpr BYTE colors[4][3]={{81,90,240},{145,54,34},{41,240,110},{235,128,128}};
     bus.begin();bus.w=w;bus.h=h;bus.fps=60;
-    bus.enabled=step>0 && step<6;
+    // The final sample is valid input reserved for Windows system mode.
+    // A previously attached DirectShow application must still receive black.
+    bus.tag=step==7?systemVersion:version;
+    bus.enabled=(step>0 && step<6) || step==7;
     if(step==4)wcscpy_s(bus.allowed,L"Z:\\not-the-test.exe");
     else bus.allowed[0]=0;
     auto dst=bus.planes;
@@ -140,7 +143,7 @@ void capture(IClassFactory* factory,Bus& bus,Format f,bool dump){
     EXPECT(pin->Disconnect()==S_OK);
     EXPECT(success);
     const auto& p=sink->packets;
-    EXPECT(p[0]==p[3] && p[0]==p[4] && p[0]==p[6]);
+    EXPECT(p[0]==p[3] && p[0]==p[4] && p[0]==p[6] && p[0]==p[7]);
     EXPECT(p[0]!=p[1] && p[1]!=p[2] && p[0]!=p[5]);
     if(!f.pixel->compressed())EXPECT(p[1]==p[5]);
     if(dump){

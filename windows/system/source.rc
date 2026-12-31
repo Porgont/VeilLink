@@ -1,7 +1,7 @@
 #include <winver.h>
 1 VERSIONINFO
- FILEVERSION 0,1,4,0
- PRODUCTVERSION 0,1,4,0
+ FILEVERSION 0,1,5,0
+ PRODUCTVERSION 0,1,5,0
  FILEFLAGS 0
  FILEOS VOS_NT_WINDOWS32
  FILETYPE VFT_DLL
@@ -12,10 +12,10 @@ BEGIN
   BEGIN
    VALUE "CompanyName", "VeilLink\0"
    VALUE "FileDescription", "VeilLink Windows Camera Source\0"
-   VALUE "FileVersion", "0.1.4.0\0"
+   VALUE "FileVersion", "0.1.5.0\0"
    VALUE "OriginalFilename", "VeilLinkSource.dll\0"
    VALUE "ProductName", "VeilLink\0"
-   VALUE "ProductVersion", "0.1.4.0\0"
+   VALUE "ProductVersion", "0.1.5.0\0"
   END
  END
  BLOCK "VarFileInfo"

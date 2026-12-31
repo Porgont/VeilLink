@@ -151,7 +151,7 @@ def verify(path):
     while header := stream.readline():
         name, *fields = header.decode("ascii").split()
         w, h, flip, count, *sizes = map(int, fields)
-        assert count == len(sizes) == 7
+        assert count == len(sizes) == 8
         packets = [stream.read(length) for length in sizes]
         codec = {"VP80": "VP80", "VP90": "VP90", "MJPG": "mjpeg",
                  "H264": "h264", "X264": "h264", "H265": "hevc", "HEVC": "hevc"}.get(name.upper())

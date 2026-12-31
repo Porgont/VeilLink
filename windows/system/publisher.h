@@ -16,6 +16,9 @@ enum class State:int {Off, Starting, Ready, InUse, NoVideo, Restricted, Cut, Bus
 class Publisher {
     Mapping source;
     DWORD epoch=0;
+    VideoMode mode;
+    LONG lastSeq=0;
+    bool cached=false;
     Handle pipe;
     Handle event{CreateEventW(nullptr,TRUE,FALSE,nullptr)};
     Handle cancel{CreateEventW(nullptr,TRUE,FALSE,nullptr)};
@@ -31,7 +34,7 @@ class Publisher {
         const auto& b=*source.bus;
         if(b.allowed[0])return State::Restricted;
         if(epoch!=b.privacyEpoch)return State::Cut;
-        if(b.tag!=version || !b.enabled || GetTickCount()-b.tick>expiryMs || !dimensions(b.w,b.h))
+        if(b.tag!=systemVersion || !b.enabled || GetTickCount()-b.tick>expiryMs || !dimensions(b.w,b.h))
             return State::NoVideo;
         return State::Ready;
     }
@@ -43,22 +46,36 @@ class Publisher {
             int sw=int(b.w),sh=int(b.h);
             DWORD tick=b.tick;
             if(!dimensions(sw,sh)||gate()!=State::Ready)return false;
-            int size=sw*sh;
-            double scale=std::min(double(width)/sw,double(height)/sh);
-            int w=std::max(2,int(scale*sw)&~1),h=std::max(2,int(scale*sh)&~1);
-            int x=((width-w)/2)&~1,y=((height-h)/2)&~1,uv=y/2*(width/2)+x/2;
-            auto* base=scratch.data();
-            memset(base,16,area);memset(base+area,128,area/2);
-            int rc=libyuv::I420Scale(b.planes,sw,b.planes+size,sw/2,b.planes+size+size/4,sw/2,
-                sw,sh,base+y*width+x,width,base+area+uv,width/2,base+area+area/4+uv,width/2,
-                w,h,libyuv::kFilterBilinear);
+            if(cached && seq==lastSeq && packet->ready())return true;
+            cached=false;
+            const int size=sw*sh,width=int(mode.width),height=int(mode.height),area=int(mode.area());
+            const BYTE* planes=b.planes;
+            int rc=0;
+            if(sw!=width || sh!=height){
+                double scale=std::min(double(width)/sw,double(height)/sh);
+                int w=std::max(2,int(scale*sw)&~1),h=std::max(2,int(scale*sh)&~1);
+                int x=((width-w)/2)&~1,y=((height-h)/2)&~1,uv=y/2*(width/2)+x/2;
+                // Native-size output needs only one NV12 buffer.
+                if(scratch.empty()){
+                    try{scratch.resize(mode.frameBytes());}catch(...){return false;}
+                }
+                auto* base=scratch.data();
+                if(w!=width || h!=height){
+                    memset(base,16,area);memset(base+area,128,area/2);
+                }
+                rc=libyuv::I420Scale(planes,sw,planes+size,sw/2,planes+size+size/4,sw/2,
+                    sw,sh,base+y*width+x,width,base+area+uv,width/2,base+area+area/4+uv,width/2,
+                    w,h,libyuv::kFilterBilinear);
+                planes=base;
+            }
+            if(rc || libyuv::I420ToNV12(planes,width,planes+area,width/2,planes+area+area/4,width/2,
+                    packet->data(),width,packet->data()+area,width,width,height))return false;
             MemoryBarrier();
             if(seq!=b.seq)continue;
-            if(rc || gate()!=State::Ready)return false;
-            if(libyuv::I420ToNV12(base,width,base+area,width/2,base+area+area/4,width/2,
-                    packet->data,width,packet->data+area,width,width,height))return false;
-            packet->tick=tick;packet->magic=request;
-            return packet->ready();
+            if(gate()!=State::Ready)return false;
+            packet->stamp(tick);
+            lastSeq=seq;cached=packet->ready();
+            return cached;
         }
         return false;
     }
@@ -84,12 +101,12 @@ class Publisher {
             if(connect()){
                 while(WaitForSingleObject(cancel.h,0)==WAIT_TIMEOUT){
                     DWORD code=0;
-                    if(!transfer(pipe.h,event.h,false,&code,sizeof(code),350,cancel.h)||code!=request)break;
+                    if(!transfer(pipe.h,event.h,false,&code,sizeof(code),std::max<DWORD>(350,2000/mode.fps),cancel.h)||code!=request)break;
                     if(gate()!=State::Ready)break;
                     bool ok=picture();
-                    if(!ok)packet->blank();
+                    if(!ok){cached=false;packet->blank();}
                     if(gate()!=State::Ready || WaitForSingleObject(cancel.h,0)!=WAIT_TIMEOUT)break;
-                    if(!transfer(pipe.h,event.h,true,packet.get(),sizeof(Packet),100,cancel.h))break;
+                    if(!transfer(pipe.h,event.h,true,packet->wire(),packet->length(),125,cancel.h))break;
                     if(ok){last=GetTickCount();++served;}
                 }
             }
@@ -97,13 +114,14 @@ class Publisher {
         }
         auto check=gate();
         result=check==State::Ready?State::Off:check;
-        SecureZeroMemory(packet.get(),sizeof(Packet));
-        SecureZeroMemory(scratch.data(),scratch.size());
+        if(!scratch.empty())SecureZeroMemory(scratch.data(),scratch.size());
     }
 public:
     ~Publisher(){close();}
-    State open(const GUID& id){
+    State open(const GUID& id,VideoMode selected=VideoMode{}){
         close();
+        if(!selected.valid())return result=State::Error;
+        mode=selected;cached=false;
         if(!event.valid()||!cancel.valid()||id==GUID_NULL)return result=State::Error;
         if(!source.open(false))return result=State::NoVideo;
         epoch=source.bus->privacyEpoch;
@@ -118,12 +136,12 @@ public:
         SECURITY_ATTRIBUTES sa{sizeof(sa),sd,FALSE};
         pipe.reset(CreateNamedPipeW(name.c_str(),PIPE_ACCESS_DUPLEX|FILE_FLAG_OVERLAPPED|FILE_FLAG_FIRST_PIPE_INSTANCE,
             PIPE_TYPE_MESSAGE|PIPE_READMODE_MESSAGE|PIPE_WAIT|PIPE_REJECT_REMOTE_CLIENTS,1,
-            sizeof(Packet),64,150,&sa));
+            std::min<DWORD>(mode.wireBytes(),1024u*1024u),64,150,&sa));
         LocalFree(sd);
         if(!pipe.valid())return result=State::Busy;
         try{
-            packet=std::make_unique<Packet>();
-            scratch.resize(frameBytes);
+            packet=std::make_unique<Packet>(mode);
+            scratch.clear();
             served=0;last=0;
             ResetEvent(cancel.h);
             result=State::Ready;

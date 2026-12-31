@@ -31,7 +31,12 @@ namespace VeilLink {
         volatile int videoEpoch,audioEpoch;
         bool needKey=true;
         internal volatile string VideoError="",AudioError="";
-        internal volatile int Width,Height,Rate,Channels,InChannels;
+        internal volatile int Width,Height,ConfiguredFps,Rate,Channels,InChannels;
+        internal void Input(out int width,out int height,out int rate){
+            lock(videoGuard){
+                width=Width;height=Height;rate=ConfiguredFps;
+            }
+        }
         internal volatile int PeakLeft,PeakRight,Gain=100,Delay=0;
         internal volatile bool Muted;
         internal volatile string Device="";
@@ -55,7 +60,7 @@ namespace VeilLink {
             lock(videoGuard) {
                 videoEpoch=Native.vl_black(); vQueue.Clear();needKey=true;
                 Interlocked.Exchange(ref LastVideo,-5000);
-                Width=Height=0;
+                Width=Height=ConfiguredFps=0;
             }
             newVideo.Set();
         }
@@ -111,7 +116,7 @@ namespace VeilLink {
                         }
                         if(n>0) {
                             bool swap=(p.Flags&1)!=0;
-                            Width=swap?p.B:p.A;Height=swap?p.A:p.B;
+                            Width=swap?p.B:p.A;Height=swap?p.A:p.B;ConfiguredFps=p.Fps;
                             Interlocked.Add(ref Frames,n);
                             Interlocked.Exchange(ref LastVideo,EnvironmentTick.Now);
                             VideoError="";
