@@ -1,4 +1,4 @@
-# 幕连 VeilLink
+# VeilLink
 
 把 Android 手机的相机、麦克风分别接到 Windows。面捕交给你正在用的软件。电脑端只展示状态和电平，取景只在手机上进行。
 
