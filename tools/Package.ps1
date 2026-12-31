@@ -1,4 +1,4 @@
-param([string]$Version = '0.1.0')
+param([string]$Version = '0.1.1', [string]$AndroidVersion = '0.1.0')
 . "$PSScriptRoot/Deps.ps1"
 $bin = Join-Path $work 'bin'
 $bundle = Join-Path $work ('package-'+[Guid]::NewGuid().ToString('N'))
@@ -14,7 +14,7 @@ Copy-Item -LiteralPath "$repo/THIRD_PARTY.md" -Destination "$bundle/Notices"
 $qr=(Get-Content -Raw "$repo/third_party/qr/qrcodegen.hpp").Split('#')[0]
 [IO.File]::WriteAllText("$bundle/Notices/QR-LICENSE.txt",$qr)
 $desktop="VeilLink-$Version-Windows-x64.zip"
-$mobile="VeilLink-$Version-Android.apk"
+$mobile="VeilLink-$AndroidVersion-Android.apk"
 Compress-Archive -Path "$bundle/*" -DestinationPath "$release/$desktop" -CompressionLevel Optimal -Force
 Copy-Item -LiteralPath "$bin/VeilLink.apk" -Destination "$release/$mobile" -Force
 $lines=foreach($file in @($desktop,$mobile)){

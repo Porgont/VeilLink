@@ -221,7 +221,7 @@ public:
         if(worker.joinable()) return VFW_E_NOT_STOPPED;
         if(downstream) return VFW_E_ALREADY_CONNECTED;
         Format f;
-        if(mt && !f.parse(mt)) return VFW_E_INVALIDMEDIATYPE;
+        if(mt && !f.parse(mt,Format::Context::Configuration)) return VFW_E_INVALIDMEDIATYPE;
         mode=mt?f:source.preferred();return S_OK;
     }
     STDMETHODIMP GetFormat(AM_MEDIA_TYPE** mt) override {return mode.allocate(mt);}

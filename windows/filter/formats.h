@@ -77,25 +77,35 @@ struct Format {
         if(FAILED(hr)) { CoTaskMemFree(*p); *p=nullptr; }
         return hr;
     }
-    bool parse(const AM_MEDIA_TYPE* mt) {
+    enum class Context { Connection, Configuration };
+    bool parse(const AM_MEDIA_TYPE* mt, Context context=Context::Connection) {
         if(!mt || mt->majortype!=MEDIATYPE_Video || !mt->pbFormat ||
             mt->formattype!=FORMAT_VideoInfo || mt->cbFormat<sizeof(VIDEOINFOHEADER)) return false;
         const auto& v=*(const VIDEOINFOHEADER*)mt->pbFormat;
         auto& b=v.bmiHeader;
-        if(!dimensions(b.biWidth,b.biHeight) || b.biPlanes!=1) return false;
-        if(mt->subtype==MEDIASUBTYPE_RGB24 && b.biBitCount==24 && b.biCompression==BI_RGB) layout=0;
-        else if(mt->subtype==MEDIASUBTYPE_YUY2 && b.biBitCount==16 && b.biCompression==mt->subtype.Data1) layout=1;
-        else if(mt->subtype==MEDIASUBTYPE_NV12 && b.biBitCount==12 && b.biCompression==mt->subtype.Data1) layout=2;
+        if(!dimensions(b.biWidth,b.biHeight) || b.biPlanes!=1 || b.biSize<sizeof(BITMAPINFOHEADER))return false;
+        if(mt->subtype==MEDIASUBTYPE_RGB24) layout=0;
+        else if(mt->subtype==MEDIASUBTYPE_YUY2) layout=1;
+        else if(mt->subtype==MEDIASUBTYPE_NV12) layout=2;
         else return false;
         w=b.biWidth; h=b.biHeight;
         interval=v.AvgTimePerFrame?v.AvgTimePerFrame:333333;
-        return interval>=20833 && interval<=10000000 && (!b.biSizeImage || b.biSizeImage>=size());
+        if(interval<20833 || interval>10000000)return false;
+        // Unity changes the subtype, dimensions and frame interval of GetFormat()
+        // but leaves the old RGB bit depth, compression and sizes in SetFormat().
+        // This step selects a mode only. make() regenerates ALL derived fields.
+        // Never accept stale buffer metadata during the actual pin connection.
+        if(context==Context::Configuration)return true;
+        return b.biBitCount==(layout==0?24:layout==1?16:12) &&
+               b.biCompression==(layout==0?BI_RGB:mt->subtype.Data1) &&
+               (!b.biSizeImage || b.biSizeImage>=size()) &&
+               (!mt->lSampleSize || mt->lSampleSize>=size());
     }
 };
 inline std::vector<Format> available(Format first) {
     std::vector<Format> formats{first};
     const int modes[][2]={{1280,720},{640,480},{1920,1080},{720,1280},{1080,1920},{640,360},
-        {960,540},{854,480},{1280,960},{2560,1440},{3840,2160},{320,240},{480,640}};
+        {960,540},{854,480},{1280,960},{2560,1440},{3840,2160},{800,600},{320,240},{176,144},{480,640}};
     for(auto& res:modes) for(int layout:{0,1,2}) {
         if(res[0]!=first.w || res[1]!=first.h || layout!=first.layout)
             formats.push_back({res[0],res[1],333333,layout});

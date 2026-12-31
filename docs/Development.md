@@ -1,6 +1,6 @@
 # 构建和验证
 
-VeilLink 0.1.0 面向 Android 10 及以上版本与 Windows 11 x64。以下命令在 Windows 的 PowerShell 7 中从仓库根目录运行。首次构建需要联网获取带固定校验值的 ZXing 和 libyuv。软件日常运行无需这两处下载源。
+VeilLink Windows 0.1.1 和 Android 0.1.0 面向 Android 10 及以上版本与 Windows 11 x64。以下命令在 Windows 的 PowerShell 7 中从仓库根目录运行。首次构建需要联网获取带固定校验值的 ZXing 和 libyuv。软件日常运行无需这两处下载源。
 
 ## 构建
 
@@ -20,7 +20,9 @@ Android 端设置 `JAVA_HOME` 指向 JDK 17 或以上版本，`ANDROID_HOME` 指
 
 ## 自动化验证
 
-先退出正在运行的 VeilLink。测试使用独立的配对数据、回环地址、合成音视频或模拟器。端口 47382 需要空闲。
+在 Windows 构建完成后，可单独执行 `./tests/CameraFormats.ps1`。它直接加载 32 位和 64 位相机 DLL，测试格式协商。不会注册设备、启动采集图或读取像素。也可传入 `-CameraDirectory` 验证解压后的发布包。
+
+其余测试请先退出运行中的 VeilLink。测试使用独立的配对数据、回环地址、合成音视频或模拟器。端口 47382 需要空闲。
 
 ```powershell
 ./tests/BuildHost.ps1
@@ -51,6 +53,12 @@ adb -s emulator-5554 install .build/bin/VeilLink.apk
 ```
 
 `-WithDirectShow` 会临时注册并读取虚拟摄像头，需要满足相机测试的前置条件。测试默认使用手动配对、720p、30 fps，可选后置 640 × 480、前置 2× 变焦。自动化脚本对这些模拟器能力和屏幕布局有依赖。另可用 `android_smoke.py --qr` 连接已经运行的测试接收端，此时模拟器后置镜头应显示该次会话生成的临时二维码。
+
+## Windows 0.1.1 的 Unity 兼容性
+
+Unity 2022.3.22f1 的独立 WebCamTexture 测试中，应用会先调用 GetFormat，修改请求中的子类型、宽高和帧间隔，再以旧的 RGB24 位深、压缩方式和缓冲区大小请求 YUY2。0.1.0 拒绝了这种配置，导致启动失败。现在 SetFormat 只提取所选模式，重新计算格式结构、图像大小和采样大小。真正连接引脚时仍检查像素格式和缓冲区长度。
+
+测试使用独立的测试相机标识和合成 720 × 1280 输入。在 800 × 600 / 30、640 × 480 / 20、320 × 240 / 15、176 × 144 / 5、640 × 480 / 30、1280 × 720 / 30、1920 × 1080 / 30 下均连续收到更新。最低档请求宽度 177 时，Unity 选择了相机提供的偶数宽度 176。档位参考 [VRChat 官方 Wiki](https://wiki.vrchat.com/wiki/Selfie_Expression)。这些是摄像头采集测试结果，实际游戏的面部追踪效果还取决于运行环境和模型。
 
 ## 0.1.0 的验证范围
 
