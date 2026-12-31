@@ -19,6 +19,9 @@ if (!$ClientOnly) {
         Invoke-Checked $cmake --build $out --config Release --target $target --parallel 4
     }
 }
+if (!$ClientOnly -and !$OnlyDependencies) {
+    & "$PSScriptRoot/SystemCamera.ps1"
+}
 if (!$OnlyDependencies) {
     $csc = "$vs/MSBuild/Current/Bin/Roslyn/csc.exe"
     $src = (Get-ChildItem -LiteralPath "$repo/windows/client" -Filter '*.cs').FullName

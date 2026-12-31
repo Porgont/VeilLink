@@ -1,0 +1,150 @@
+#pragma once
+#include "contract.h"
+#include "bus.h"
+#include <libyuv.h>
+#include <sddl.h>
+#include <atomic>
+#include <vector>
+#include <memory>
+#include <thread>
+
+namespace veil::systemcam {
+enum class State:int {Off, Starting, Ready, InUse, NoVideo, Restricted, Cut, Busy, Unavailable, Error, Stopping};
+
+// Nothing is sent until a reader requests a sample. The user must start this
+// output again after a lock, loss of input or change of access policy.
+class Publisher {
+    Mapping source;
+    DWORD epoch=0;
+    Handle pipe;
+    Handle event{CreateEventW(nullptr,TRUE,FALSE,nullptr)};
+    Handle cancel{CreateEventW(nullptr,TRUE,FALSE,nullptr)};
+    std::unique_ptr<Packet> packet;
+    std::vector<BYTE> scratch;
+    std::thread server;
+    std::atomic<State> result{State::Off};
+    std::atomic<DWORD> served{0};
+    std::atomic<DWORD> last{0};
+
+    State gate() const noexcept {
+        if(!source.bus)return State::NoVideo;
+        const auto& b=*source.bus;
+        if(b.allowed[0])return State::Restricted;
+        if(epoch!=b.privacyEpoch)return State::Cut;
+        if(b.tag!=version || !b.enabled || GetTickCount()-b.tick>expiryMs || !dimensions(b.w,b.h))
+            return State::NoVideo;
+        return State::Ready;
+    }
+    bool picture() noexcept {
+        const auto& b=*source.bus;
+        for(int i=0;i<4;++i){
+            LONG seq=b.seq;MemoryBarrier();
+            if(seq&1){Sleep(1);continue;}
+            int sw=int(b.w),sh=int(b.h);
+            DWORD tick=b.tick;
+            if(!dimensions(sw,sh)||gate()!=State::Ready)return false;
+            int size=sw*sh;
+            double scale=std::min(double(width)/sw,double(height)/sh);
+            int w=std::max(2,int(scale*sw)&~1),h=std::max(2,int(scale*sh)&~1);
+            int x=((width-w)/2)&~1,y=((height-h)/2)&~1,uv=y/2*(width/2)+x/2;
+            auto* base=scratch.data();
+            memset(base,16,area);memset(base+area,128,area/2);
+            int rc=libyuv::I420Scale(b.planes,sw,b.planes+size,sw/2,b.planes+size+size/4,sw/2,
+                sw,sh,base+y*width+x,width,base+area+uv,width/2,base+area+area/4+uv,width/2,
+                w,h,libyuv::kFilterBilinear);
+            MemoryBarrier();
+            if(seq!=b.seq)continue;
+            if(rc || gate()!=State::Ready)return false;
+            if(libyuv::I420ToNV12(base,width,base+area,width/2,base+area+area/4,width/2,
+                    packet->data,width,packet->data+area,width,width,height))return false;
+            packet->tick=tick;packet->magic=request;
+            return packet->ready();
+        }
+        return false;
+    }
+    bool connect() noexcept {
+        OVERLAPPED op{};op.hEvent=event.h;
+        ResetEvent(event.h);
+        DWORD n=0;
+        if(!ConnectNamedPipe(pipe.h,&op)){
+            auto err=GetLastError();
+            if(err!=ERROR_PIPE_CONNECTED &&
+               (err!=ERROR_IO_PENDING || !complete(pipe.h,op,cancel.h,300,&n)))return false;
+        }
+#if !defined(VEILLINK_TEST_BUS) || defined(VEILLINK_TEST_FRAME_SERVER)
+        // The system camera is hosted by Windows in the services session.
+        ULONG session=~0u;
+        if(!GetNamedPipeClientSessionId(pipe.h,&session)||session!=0)return false;
+#endif
+        return true;
+    }
+    void run() noexcept {
+        while(WaitForSingleObject(cancel.h,0)==WAIT_TIMEOUT){
+            if(gate()!=State::Ready)break;
+            if(connect()){
+                while(WaitForSingleObject(cancel.h,0)==WAIT_TIMEOUT){
+                    DWORD code=0;
+                    if(!transfer(pipe.h,event.h,false,&code,sizeof(code),350,cancel.h)||code!=request)break;
+                    if(gate()!=State::Ready)break;
+                    bool ok=picture();
+                    if(!ok)packet->blank();
+                    if(gate()!=State::Ready || WaitForSingleObject(cancel.h,0)!=WAIT_TIMEOUT)break;
+                    if(!transfer(pipe.h,event.h,true,packet.get(),sizeof(Packet),100,cancel.h))break;
+                    if(ok){last=GetTickCount();++served;}
+                }
+            }
+            DisconnectNamedPipe(pipe.h);
+        }
+        auto check=gate();
+        result=check==State::Ready?State::Off:check;
+        SecureZeroMemory(packet.get(),sizeof(Packet));
+        SecureZeroMemory(scratch.data(),scratch.size());
+    }
+public:
+    ~Publisher(){close();}
+    State open(const GUID& id){
+        close();
+        if(!event.valid()||!cancel.valid()||id==GUID_NULL)return result=State::Error;
+        if(!source.open(false))return result=State::NoVideo;
+        epoch=source.bus->privacyEpoch;
+        auto check=gate();
+        if(check!=State::Ready)return result=check;
+        auto name=pipeName(id);
+        if(name.empty())return result=State::Error;
+        PSECURITY_DESCRIPTOR sd=nullptr;
+        if(!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"D:P(A;;GA;;;OW)(A;;GA;;;SY)(A;;GRGW;;;LS)",SDDL_REVISION_1,&sd,nullptr))
+            return result=State::Error;
+        SECURITY_ATTRIBUTES sa{sizeof(sa),sd,FALSE};
+        pipe.reset(CreateNamedPipeW(name.c_str(),PIPE_ACCESS_DUPLEX|FILE_FLAG_OVERLAPPED|FILE_FLAG_FIRST_PIPE_INSTANCE,
+            PIPE_TYPE_MESSAGE|PIPE_READMODE_MESSAGE|PIPE_WAIT|PIPE_REJECT_REMOTE_CLIENTS,1,
+            sizeof(Packet),64,150,&sa));
+        LocalFree(sd);
+        if(!pipe.valid())return result=State::Busy;
+        try{
+            packet=std::make_unique<Packet>();
+            scratch.resize(frameBytes);
+            served=0;last=0;
+            ResetEvent(cancel.h);
+            result=State::Ready;
+            server=std::thread(&Publisher::run,this);
+        }catch(...){close();return result=State::Error;}
+        return result.load();
+    }
+    State status() const noexcept {
+        State s=result;
+        if(s==State::Ready){
+            s=gate();
+            if(s==State::Ready && served!=0 && GetTickCount()-last.load()<750)return State::InUse;
+        }
+        return s;
+    }
+    DWORD count() const noexcept {return served;}
+    void close() noexcept {
+        if(cancel.valid())SetEvent(cancel.h);
+        if(server.joinable())server.join();
+        pipe.reset();packet.reset();
+        result=State::Off;
+    }
+};
+}

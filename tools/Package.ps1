@@ -1,10 +1,10 @@
-param([string]$Version = '0.1.3', [string]$AndroidVersion = '0.1.0')
+param([string]$Version = '0.1.4', [string]$AndroidVersion = '0.1.0')
 . "$PSScriptRoot/Deps.ps1"
 $bin = Join-Path $work 'bin'
 $bundle = Join-Path $work ('package-'+[Guid]::NewGuid().ToString('N'))
 $release = Join-Path $work 'release'
 New-Item -ItemType Directory -Force -Path $bundle,$release,"$bundle/Notices" | Out-Null
-foreach ($file in @('VeilLink.exe','VeilLink-OBS.exe','VeilCore.dll','VeilCamera.dll','VeilCamera32.dll')) {
+foreach ($file in @('VeilLink.exe','VeilLink-WindowsCamera.msi','VeilLink-OBS.exe','VeilCore.dll','VeilCamera.dll','VeilCamera32.dll')) {
     Copy-Item -LiteralPath "$bin/$file" -Destination $bundle
 }
 $quick=(Get-Content -Raw -Encoding utf8 "$repo/docs/Quickstart.md") -replace '(?m)^#+ ',''

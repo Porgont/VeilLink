@@ -153,21 +153,37 @@ void capture(IClassFactory* factory,Bus& bus,Format f,bool dump){
 
 void checkSelfie(){
     auto first=selfieDefault();
-    EXPECT(first.w==640 && first.h==480 && first.interval==333333 && first.subtype()==MEDIASUBTYPE_YUY2);
+    EXPECT(first.w==640 && first.h==480 && first.interval==500000 && first.subtype()==MEDIASUBTYPE_NV12);
     auto modes=selfieModes(first);
-    EXPECT(modes.size()==18);
-    constexpr int profiles[][3]={{640,480,30},{640,480,20},{800,600,30},{320,240,15},{176,144,5},{1280,960,30}};
-    for(auto& p:profiles)for(auto spec:{&pixelTypes[0],&pixelTypes[1],&pixelTypes[2]}){
-        EXPECT(std::count_if(modes.begin(),modes.end(),[&](const Format& f){
-            return f.w==p[0] && f.h==p[1] && f.interval==10000000/p[2] && f.pixel==spec;
-        })==1);
-    }
-    for(auto& f:modes){
+    EXPECT(modes.size()==3);
+    const GUID formats[]={MEDIASUBTYPE_NV12,videoCode("I420"),MEDIASUBTYPE_YUY2};
+    constexpr WORD planes[]={2,3,1};
+    for(size_t i=0;i<modes.size();i++){
+        auto& f=modes[i];
+        EXPECT(f.w==640 && f.h==480 && f.interval==500000 && f.subtype()==formats[i]);
         Type mt;Format parsed;
         EXPECT(f.make(&mt)==S_OK && parsed.parse(&mt));
         EXPECT(parsed.interval==f.interval && parsed.pixel==f.pixel && parsed.size()==f.size());
+        const RECT frame{0,0,640,480};
+        auto& v=*reinterpret_cast<VIDEOINFOHEADER*>(mt.pbFormat);
+        EXPECT(EqualRect(&v.rcSource,&frame) && EqualRect(&v.rcTarget,&frame));
+        EXPECT(v.bmiHeader.biPlanes==planes[i] && v.dwBitRate==f.size()*8*20);
+        VIDEO_STREAM_CONFIG_CAPS c{};f.describe(c);
+        EXPECT(c.MinFrameInterval==500000 && c.MaxFrameInterval==500000);
+        EXPECT(c.MinBitsPerSecond==c.MaxBitsPerSecond && c.MinBitsPerSecond==LONG(v.dwBitRate));
+        EXPECT(c.CropGranularityX==640 && c.CropGranularityY==480);
+        v.bmiHeader.biPlanes=4;
+        EXPECT(!parsed.parse(&mt) && !parsed.parse(&mt,Format::Context::Configuration));
+        v.bmiHeader.biPlanes=planes[i];
+        if(i<2){
+            mt.subtype=MEDIASUBTYPE_YUY2;
+            EXPECT(!parsed.parse(&mt) && parsed.parse(&mt,Format::Context::Configuration));
+            Type corrected;EXPECT(parsed.make(&corrected)==S_OK && parsed.parse(&corrected));
+            auto& b=reinterpret_cast<VIDEOINFOHEADER*>(corrected.pbFormat)->bmiHeader;
+            EXPECT(b.biPlanes==1 && b.biCompression==MEDIASUBTYPE_YUY2.Data1 && b.biSizeImage==640*480*2);
+        }
     }
-    std::fprintf(stderr,"Selfie profiles passed for 6 modes and 3 pixel types\n");
+    std::fprintf(stderr,"Selfie NV12/I420/YUY2, fixed caps and header negotiation passed\n");
 }
 
 void test(bool dump){
@@ -188,6 +204,8 @@ void test(bool dump){
             throw;
         }
     };
+    for(auto& f:selfieModes(selfieDefault()))capture(factory.Get(),*map.bus,f,dump);
+    std::fprintf(stderr,"3 compact camera captures passed at %d bits\n",int(sizeof(void*)*8));
     for(auto& spec:pixelTypes){
         check(spec,256,144);
         if(spec.rgb())check(spec,178,146,true);

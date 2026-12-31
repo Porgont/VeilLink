@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="VeilLink Windows Camera" Manufacturer="VeilLink"
+           UpgradeCode="{DF67FDBA-87A0-4155-840F-4D64165D7462}"
+           Version="0.1.4" Scope="perMachine" InstallerVersion="500" Compressed="yes">
+    <MajorUpgrade DowngradeErrorMessage="A newer VeilLink Windows Camera is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Property Id="WINDOWS_BUILD_NUMBER">
+      <RegistrySearch Id="ReadBuild" Root="HKLM" Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+                      Name="CurrentBuildNumber" Type="raw" Bitness="always64" />
+    </Property>
+    <Launch Condition="Installed OR (VersionNT64 AND WINDOWS_BUILD_NUMBER &gt;= 22000)"
+            Message="VeilLink Windows Camera requires Windows 11 x64." />
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="VeilLinkDir" Name="VeilLink">
+        <Directory Id="CameraDir" Name="Camera">
+          <Component Id="SourceComponent" Guid="{FB33C231-67DC-4E1B-AF8E-14BA7F395D0F}" Bitness="always64">
+            <File Id="SourceDll" Source="$(var.SourcePath)" KeyPath="yes" />
+            <RegistryKey Root="HKLM" Key="Software\Classes\CLSID\{9C3C1C25-9733-4B48-B512-9FD522799159}">
+              <RegistryValue Value="VeilLink Windows Camera Source" Type="string" />
+              <RegistryKey Key="InprocServer32">
+                <RegistryValue Value="[#SourceDll]" Type="string" />
+                <RegistryValue Name="ThreadingModel" Value="Both" Type="string" />
+              </RegistryKey>
+            </RegistryKey>
+          </Component>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+    <Feature Id="Main" Title="VeilLink Windows Camera" Level="1">
+      <ComponentRef Id="SourceComponent" />
+    </Feature>
+  </Package>
+</Wix>

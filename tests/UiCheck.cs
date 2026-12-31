@@ -13,6 +13,47 @@ namespace VeilLink {
     internal static class UiCheck {
         [DllImport("VeilCore.dll",CallingConvention=CallingConvention.Cdecl)]
         static extern uint vl_test_preference();
+        [DllImport("VeilCore.dll",CallingConvention=CallingConvention.Cdecl)]
+        static extern bool vl_test_frame();
+
+        static void CheckCamera(Dashboard app,string dir){
+            var camera=app.windowsCamera;
+            void Await(WindowsCamera.Status state,bool active){
+                if(!SpinWait.SpinUntil(()=>camera.Active==active && camera.Current==state,3000))
+                    throw new Exception("Camera expected "+state+", got "+camera.Current+" "+camera.Error.ToString("X8"));
+            }
+            void Frame(){
+                if(!vl_test_frame())throw new Exception("Test video bus unavailable");
+            }
+            if(!SpinWait.SpinUntil(()=>vl_test_preference()!=uint.MaxValue,2000))
+                throw new Exception("Cannot reach the test decoder");
+            camera.Start(20);
+            Await(WindowsCamera.Status.NoVideo,false);
+            Frame();camera.Start(30);Await(WindowsCamera.Status.Ready,true);
+            app.UpdateView();
+            Render(app,Path.Combine(dir,"dashboard-active.png"));
+            app.Show();Application.DoEvents();
+            app.Controls.OfType<Button>().Single(b=>b.Text=="停止系统相机").PerformClick();
+            app.Hide();
+            Await(WindowsCamera.Status.Off,false);
+            Frame();camera.Start(20);Await(WindowsCamera.Status.Ready,true);
+            if(!app.SaveTarget(Application.ExecutablePath))throw new Exception("Target rejected");
+            Await(WindowsCamera.Status.Restricted,false);
+            Frame();camera.Start(20);Await(WindowsCamera.Status.Restricted,false);
+            if(!app.SaveTarget(""))throw new Exception("Target could not be cleared");
+            Frame();camera.Start(30);Await(WindowsCamera.Status.Ready,true);
+            app.media.ClearVideo();Frame();
+            Await(WindowsCamera.Status.Cut,false);
+            Frame();camera.Start(20);Await(WindowsCamera.Status.Ready,true);
+            Await(WindowsCamera.Status.NoVideo,false);
+            Frame();
+            if(camera.Active)throw new Exception("Sharing restarted without a click");
+            camera.Start(20);Await(WindowsCamera.Status.Ready,true);
+            app.Panic();
+            if(!SpinWait.SpinUntil(()=>!camera.Active,3000) || !app.IsLocked)
+                throw new Exception("Emergency cut failed to stop the camera");
+            Console.WriteLine("Isolated system camera start, stop, restriction, disconnect, expiry and emergency cut passed");
+        }
         static void Render(Form f,string path) {
             f.ShowInTaskbar=false;
             f.Opacity=0;f.StartPosition=FormStartPosition.Manual;f.Location=new Point(-15000,-15000);
@@ -44,6 +85,10 @@ namespace VeilLink {
                     pin=app.pair.Pin;
                     app.UpdateView();
                     Render(app,Path.Combine(args[0],"dashboard.png"));
+                    using(var system=new WindowsCameraWindow(app.windowsCamera)){
+                        Render(system,Path.Combine(args[0],"system-camera.png"));
+                        if(app.windowsCamera.Active)throw new Exception("System camera unexpectedly started");
+                    }
                     using(var dlg=new OptionsWindow(app)){
                         var format=dlg.Controls.OfType<ComboBox>().Single(c=>c.Items.Contains("NV12"));
                         if(format.SelectedIndex!=0 || !format.Items.Contains("NV21"))
@@ -56,6 +101,7 @@ namespace VeilLink {
                             throw new Exception("Camera preference not published");
                     }
                     using(var dlg=new CameraSetup(app,""))Render(dlg,Path.Combine(args[0],"camera.png"));
+                    CheckCamera(app,args[0]);
                     if(!app.SaveTarget(Application.ExecutablePath))throw new Exception("Could not set camera target");
                     using(var dlg=new PairWindow(app))Render(dlg,Path.Combine(args[0],"pair.png"));
                     app.Panic();

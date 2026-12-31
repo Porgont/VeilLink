@@ -93,7 +93,7 @@ public:
             if(!vr && current && dimensions(w,h)){
                 f.w=int(w);f.h=int(h);f.interval=10000000/std::clamp(fps,1u,480u);
             }
-            if(choice)for(const auto& p:pixelTypes){
+            if(choice && !vr)for(const auto& p:pixelTypes){
                 if(p.id.Data1==choice && p.supports(f.w,f.h) && p.installed()){
                     f.pixel=&p;f.interval=std::max(f.interval,f.fastest());break;
                 }

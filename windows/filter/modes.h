@@ -152,6 +152,19 @@ struct Format {
     REFERENCE_TIME interval=333333;
     const PixelSpec* pixel=&pixelTypes[0];
     bool info2=false, topDown=false;
+    bool compact=false;
+    // Some capture clients use the storage-plane count for planar video.
+    WORD planes() const {
+        if(!compact)return 1;
+        return pixel->packing==Packing::Nv12?2:pixel->packing==Packing::I420?3:1;
+    }
+    void describe(VIDEO_STREAM_CONFIG_CAPS& c) const {
+        c={};c.guid=headerType();
+        c.InputSize=c.MinCroppingSize=c.MaxCroppingSize=c.MinOutputSize=c.MaxOutputSize={w,h};
+        c.CropGranularityX=w;c.CropGranularityY=h;
+        c.MinFrameInterval=c.MaxFrameInterval=interval;
+        c.MinBitsPerSecond=c.MaxBitsPerSecond=(LONG)std::min<DWORD>(LONG_MAX,bitRate());
+    }
 
     GUID subtype() const {return pixel->id;}
     GUID headerType() const {return info2?FORMAT_VideoInfo2:FORMAT_VideoInfo;}
@@ -186,15 +199,17 @@ struct Format {
         if(info2){
             auto& v=*reinterpret_cast<VIDEOINFOHEADER2*>(data);
             v.AvgTimePerFrame=interval; v.dwBitRate=bitRate();
+            if(compact)v.rcSource=v.rcTarget={0,0,w,h};
             v.dwPictAspectRatioX=w; v.dwPictAspectRatioY=h;
             header=&v.bmiHeader;
         } else {
             auto& v=*reinterpret_cast<VIDEOINFOHEADER*>(data);
             v.AvgTimePerFrame=interval; v.dwBitRate=bitRate();
+            if(compact)v.rcSource=v.rcTarget={0,0,w,h};
             header=&v.bmiHeader;
         }
         auto& b=*header;
-        b.biSize=sizeof(b); b.biWidth=w; b.biHeight=topDown?-h:h; b.biPlanes=1;
+        b.biSize=sizeof(b); b.biWidth=w; b.biHeight=topDown?-h:h; b.biPlanes=planes();
         b.biBitCount=WORD(pixel->bits); b.biCompression=pixel->compression();
         b.biSizeImage=size(); b.biClrUsed=pixel->palette();
         if(pixel->packing==Packing::Rgb565)memcpy(data+base,masks565,sizeof(masks565));
@@ -227,10 +242,16 @@ struct Format {
             interval=v.AvgTimePerFrame; header=&v.bmiHeader;
         }
         const auto& b=*header;
-        if(b.biPlanes!=1 || b.biHeight==LONG_MIN || b.biSize<sizeof(b) ||
+        // A capture client can keep the NV12 or I420 header when asking
+        // SetFormat for YUY2. Validate those extra planes against the
+        // *original* packing. Only canonical headers can connect.
+        bool planar=(b.biPlanes==2 && b.biCompression==MEDIASUBTYPE_NV12.Data1) ||
+                    (b.biPlanes==3 && b.biCompression==videoCode("I420").Data1);
+        if((b.biPlanes!=1 && !(planar && b.biBitCount==12)) || b.biHeight==LONG_MIN || b.biSize<sizeof(b) ||
            b.biSize>mt->cbFormat-base+sizeof(b))return false;
         w=b.biWidth; h=b.biHeight<0?-b.biHeight:b.biHeight;
         pixel=spec; topDown=pixel->rgb() && b.biHeight<0;
+        compact=planar;
         if(!interval)interval=333333;
         if(!pixel->supports(w,h) || interval<fastest() || interval>10000000)return false;
         // Unity modifies only subtype, dimensions and interval. SetFormat selects
@@ -254,18 +275,16 @@ struct Format {
     }
 };
 
-// Prefer a conventional 4:3 webcam even when the phone sends portrait video.
-// VRChat's desktop tracker needs a small set of capture sizes. Keep the first
-// three formats that Unity can negotiate without a third-party decoder.
-inline Format selfieDefault(){return {640,480,333333,&pixelTypes[1]};}
+// Offer desktop selfie tracking one compact 4:3 profile, with the same
+// uncompressed choices as an OBS virtual camera. Other clients use available().
+inline Format selfieDefault(){
+    return {640,480,500000,&pixelTypes[2],false,false,true};
+}
 inline std::vector<Format> selfieModes(const Format& first){
     std::vector<Format> formats{first};
-    constexpr int sizes[][3]={{640,480,30},{640,480,20},{800,600,30},{320,240,15},{176,144,5},{1280,960,30}};
-    for(const auto& res:sizes){
-        for(const auto* spec:{&pixelTypes[1],&pixelTypes[0],&pixelTypes[2]}){
-            if(res[0]==first.w && res[1]==first.h && spec==first.pixel && 10000000/res[2]==first.interval)continue;
-            formats.push_back({res[0],res[1],10000000/res[2],spec});
-        }
+    for(const auto* spec:{&pixelTypes[2],&pixelTypes[6],&pixelTypes[1]}){
+        if(spec==first.pixel)continue;
+        formats.push_back({first.w,first.h,first.interval,spec,false,false,true});
     }
     return formats;
 }

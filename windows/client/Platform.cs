@@ -10,8 +10,8 @@ using Microsoft.Win32;
 
 [assembly:System.Reflection.AssemblyTitle("VeilLink")]
 [assembly:System.Reflection.AssemblyProduct("VeilLink")]
-[assembly:System.Reflection.AssemblyVersion("0.1.3.0")]
-[assembly:System.Reflection.AssemblyFileVersion("0.1.3.0")]
+[assembly:System.Reflection.AssemblyVersion("0.1.4.0")]
+[assembly:System.Reflection.AssemblyFileVersion("0.1.4.0")]
 namespace VeilLink {
     internal static class Platform {
         [DllImport("user32.dll")] internal static extern bool RegisterHotKey(IntPtr h,int id,uint flags,uint key);
@@ -56,9 +56,15 @@ namespace VeilLink {
         internal static void CablePage() {
             Process.Start(new ProcessStartInfo("https://vb-audio.com/Cable/"){UseShellExecute=true});
         }
-        [STAThread] static void Main() {
+        [STAThread] static void Main(string[] args) {
             SetDefaultDllDirectories(0x1000);
             Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+            // A standalone control panel can also work alongside an older receiver.
+            if(args.Length==1 && args[0]=="--windows-camera"){
+                using(var camera=new WindowsCamera())
+                using(var panel=new WindowsCameraWindow(camera,true))Application.Run(panel);
+                return;
+            }
             using(var one=new Mutex(true,@"Local\VeilLink.Client.64b03d7e",out bool first)) {
                 if(!first){MessageBox.Show("VeilLink 已在运行，请点击系统托盘中的绿色图标。","VeilLink");return;}
                 try {

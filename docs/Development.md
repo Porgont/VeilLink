@@ -1,10 +1,10 @@
 # 构建和验证
 
-VeilLink Windows 0.1.3 和 Android 0.1.0 面向 Android 10 及以上版本与 Windows 11 x64。以下命令在 Windows 的 PowerShell 7 中从仓库根目录运行。首次构建需要联网获取带固定校验值的 ZXing 和 libyuv。软件日常运行无需这两处下载源。
+VeilLink Windows 0.1.4 和 Android 0.1.0 面向 Android 10 及以上版本与 Windows 11 x64。以下命令在 Windows 的 PowerShell 7 中从仓库根目录运行。首次构建需要联网获取带固定校验值的 ZXing、libyuv 和 WiX。日常运行无需这些下载源。
 
 ## 构建
 
-Windows 端使用 Visual Studio 2022 的「使用 C++ 的桌面开发」组件、x64 / x86 MSVC、Windows SDK、MSBuild Roslyn 编译器和 CMake。测试使用 MSVC 19.44、Windows SDK 10.0.26100 和系统 .NET Framework 4.8 系列。Windows 包无需安装编译工具或 FFmpeg。
+Windows 端使用 Visual Studio 2022 的「使用 C++ 的桌面开发」组件、x64 / x86 MSVC、Windows SDK、MSBuild Roslyn 编译器和 CMake。测试使用 MSVC 19.44、Windows SDK 10.0.26100 和系统 .NET Framework 4.8 系列。生成 Windows 安装包还需要 .NET SDK 8，构建脚本会下载并校验 WiX 5.0.2。编译和打包都不会自动安装系统相机。使用发布包无需编译工具或 FFmpeg。
 
 Android 端设置 `JAVA_HOME` 指向 JDK 17 或以上版本，`ANDROID_HOME` 指向 Android SDK。安装 `platforms;android-36` 和 `build-tools;36.0.0`。测试使用 JDK 26。APK 最低 API 29，目标 API 36。
 
@@ -24,13 +24,36 @@ Android 端设置 `JAVA_HOME` 指向 JDK 17 或以上版本，`ANDROID_HOME` 指
 
 使用 `./tests/CameraFormats.ps1 -Pixels` 追加 32 位和 64 位的合成画面测试，需要 Python 3.8+ 和 PATH 中的 FFmpeg。测试直接编译相机源文件，使用独立共享内存和 DirectShow 测试接收引脚，检查图像、帧长、时间戳、过期、黑屏、按进程限制和恢复。具体覆盖见 [格式表](Formats.md)。
 
-Windows 0.1.3 的合成画面测试还会检查 VRChat 兼容档位。64 位构建提供 ObsOutputTest，用独立的测试通道验证 20 帧和 30 帧的 NV12 输出、画面方向、色度、重复启动、程序限制、过期处理、停止清屏和快速重连。它不占用系统的 OBS 虚拟相机，也无需安装 OBS Studio。
+Windows 0.1.4 的合成画面测试还会检查 VRChat 的三个简化 DirectShow 格式。64 位构建提供 ObsOutputTest，用独立的测试通道验证 20 帧和 30 帧的 NV12 输出、画面方向、色度、重复启动、程序限制、过期处理、停止清屏和快速重连。它不占用系统的 OBS 虚拟相机，也无需安装 OBS Studio。
 
 ```powershell
 $buildRoot = if ($env:VEILLINK_WORK) { $env:VEILLINK_WORK } else { '.build' }
 cmake --build "$buildRoot/native-x64" --config Release --target ObsOutputTest
 & "$buildRoot/bin/ObsOutputTest.exe"
 ```
+
+## Windows 11 系统相机
+
+`windows/system` 使用 [MFCreateVirtualCamera](https://learn.microsoft.com/en-us/windows/win32/api/mfvirtualcamera/nf-mfvirtualcamera-mfcreatevirtualcamera) 在当前用户会话创建临时设备。安装包将 VeilLinkSource.dll 注册到本机，Windows [Camera Frame Server](https://learn.microsoft.com/en-us/windows-hardware/drivers/stream/frame-server-custom-media-source) 通过本地管道向接收端按需取帧。每次开启使用新的通道标识，只处理视频。启动时或输出期间检测到指定程序限制都会停止共享。输入过期、锁定或撤销后需要手动再开。用户会话内其他有权限的应用也能打开这个设备。
+
+构建后可先运行进程内测试。它通过未注册的 DLL 和 Media Foundation Source Reader 检查 NV12、YUY2、20 / 30 fps、横竖屏留边、无输入、限制、锁定、黑帧和释放。它不会创建 Windows 设备。
+
+```powershell
+$buildRoot = if ($env:VEILLINK_WORK) { $env:VEILLINK_WORK } else { '.build' }
+cmake --build "$buildRoot/native-x64" --config Release --target SystemCameraTest
+& "$buildRoot/bin/SystemCameraTest.exe" (Resolve-Path "$buildRoot/bin/VeilLinkSource.dll").Path
+```
+
+另有需要管理员安装组件的可选集成测试。请在未直播且没有运行相机客户端的测试环境中进行。先安装构建目录下的 `bin/VeilLink-WindowsCamera.msi`，再使用有 DirectShow 支持的 FFmpeg 和 Python 3 执行下列命令。脚本只读取名为 VeilLink Test 的临时合成相机，两个帧率各采集 8 帧，核对颜色和设备释放。测试不卸载 MSI。
+
+```powershell
+cmake --build "$buildRoot/native-x64" --config Release --target SystemDeviceTest
+python tests/system_device.py "$buildRoot/bin/SystemDeviceTest.exe"
+```
+
+Windows 11 实测已通过以上两组检查。VRChat 直接选择 VeilLink (Windows 虚拟摄像头) 后确认表情跟随，测试时没有使用 OBS 虚拟相机。旧 DirectShow 设备在同一环境里仍出现不兼容或占用提示，未观察到游戏调用该组件。具体原因尚未确定。
+
+## 接收端与 DirectShow 检查
 
 需要排查原生相机打不开时，运行 `python tests/camera_events.py --seconds 90`，期间重新打开 VeilLink Camera。脚本输出本机进程编号、打开和协商步骤、格式、首帧状态和错误码。工具只使用临时共享内存，不保存画面、声音或路径。若组件没有收到请求，监视器也不会记下事件。该工具无法诊断第三方相机。
 
@@ -43,7 +66,7 @@ UiCheck 在独立的测试组件中检查设置、NV12 首选项的保存和重�
 ```
 
 - BuildHost 编译隔离的测试接收端并检查 PCM 单双声道、音量和限幅。
-- UiCheck 以隐藏窗口渲染界面并检查配对、紧急锁定和规则的重启持久性，以及撤销配对。测试截图保存在构建目录的 check 下。不要把含配对二维码的图片发布到仓库。
+- UiCheck 以隐藏窗口渲染界面并检查配对、紧急锁定和规则的重启持久性，以及撤销配对。通过隔离的合成输入测试系统相机启停、修改程序限制、断流、快速重连和紧急切断，跳过创建真实设备。测试截图保存在构建目录的 check 下。不要把含配对二维码的图片发布到仓库。
 - Loopback 需要 Python 3，检查 TLS 证书匹配、配对确认、拒绝错误凭据和第二台发送端、声道分离、心跳、异常音频参数以及紧急切断。临时接收端只监听回环地址。
 
 以下两项需要在未注册 VeilLink Camera 的独立测试账户中依次运行。测试会为当前用户临时注册相机并在结束时注销。请不要和其他接收端、相机测试同时运行。

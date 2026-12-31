@@ -170,6 +170,18 @@ API HRESULT vl_start() {
     return MFStartup(MF_VERSION, MFSTARTUP_LITE);
 }
 #ifdef VEILLINK_TEST_BUS
+// Only UiTestCore can populate this process-local mapping with a synthetic frame.
+API BOOL vl_test_frame(){
+    std::lock_guard lock(publication);
+    if(!output.bus)return FALSE;
+    auto& b=*output.bus;
+    b.begin();
+    b.w=640;b.h=480;b.fps=30;
+    memset(b.planes,128,b.w*b.h*3/2);
+    b.enabled=1;b.tick=GetTickCount();
+    b.end();
+    return TRUE;
+}
 API DWORD vl_test_preference(){
     std::lock_guard lock(publication);
     return output.bus?output.bus->preferred:UINT32_MAX;

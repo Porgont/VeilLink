@@ -88,6 +88,7 @@ class Capture final : public IPin, public IAMStreamConfig, public IKsPropertySet
         if(SUCCEEDED(hr)) hr=connection.copy(*mt);
         CameraLog::emit("negotiate",hr,&requested);
         if(FAILED(hr)) { peer->Disconnect(); alloc.Reset(); return hr; }
+        if(source.selfie())requested.compact=true;
         mode=requested; capabilities.clear(); downstream=peer; input=sink;
         return S_OK;
     }
@@ -280,6 +281,7 @@ public:
             return VFW_E_INVALIDMEDIATYPE;
         }
         CameraLog::emit("set format",S_OK,mt?&f:nullptr);
+        if(source.selfie())f.compact=true;
         mode=mt?f:source.preferred();capabilities.clear();return S_OK;
     }
     STDMETHODIMP GetFormat(AM_MEDIA_TYPE** mt) override {CameraLog::emit("get format",S_OK,&mode);return mode.allocate(mt);}
@@ -294,12 +296,15 @@ public:
         if(index<0 || index>=(int)list.size())return S_FALSE;
         auto f=list[index];
         auto& c=*(VIDEO_STREAM_CONFIG_CAPS*)caps;
+        if(f.compact && source.selfie()){
+            f.describe(c);
+            return f.allocate(mt);
+        }
         c={}; c.guid=f.headerType();
         c.InputSize=c.MinCroppingSize=c.MaxCroppingSize=c.MinOutputSize=c.MaxOutputSize={f.w,f.h};
         c.CropGranularityX=c.CropGranularityY=c.OutputGranularityX=c.OutputGranularityY=1;
         c.CropAlignX=c.CropAlignY=1;
-        // Desktop tracking should not negotiate 120 fps from a 30 fps profile.
-        c.MinFrameInterval=source.selfie()?f.interval:std::max(f.fastest(),std::min<REFERENCE_TIME>(83333,mode.interval));
+        c.MinFrameInterval=std::max(f.fastest(),std::min<REFERENCE_TIME>(83333,mode.interval));
         c.MaxFrameInterval=10000000;
         c.MinBitsPerSecond=f.pixel->compressed()?0:(LONG)(f.size()*8);
         c.MaxBitsPerSecond=(LONG)std::min<LONGLONG>(LONG_MAX,f.size()*80000000LL/c.MinFrameInterval);
@@ -419,13 +424,13 @@ struct __declspec(uuid("97F7C4D4-547B-4A5F-8332-536430AD2E4D")) FilterData : IUn
 HRESULT pinMetadata(BYTE** data,ULONG* size){
     ComPtr<FilterData> writer;
     CHECK(CoCreateInstance(CLSID_FilterMapper2,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&writer)));
-    REGPINTYPES type{&MEDIATYPE_Video,&GUID_NULL};
+    // Match the specific NV12 output registration used by OBS. The live
+    // pin still exposes PIN_CATEGORY_CAPTURE through IKsPropertySet.
+    REGPINTYPES type{&MEDIATYPE_Video,&MEDIASUBTYPE_NV12};
     REGFILTERPINS2 pin{};
     pin.dwFlags=REG_PINFLAG_B_OUTPUT;
-    pin.cInstances=1;
     pin.nMediaTypes=1;
     pin.lpMediaType=&type;
-    pin.clsPinCategory=&PIN_CATEGORY_CAPTURE;
     REGFILTER2 filter{};
     filter.dwVersion=2;
     filter.dwMerit=MERIT_DO_NOT_USE;
