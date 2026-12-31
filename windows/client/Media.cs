@@ -52,14 +52,18 @@ namespace VeilLink {
             audioThread.SetApartmentState(ApartmentState.MTA);
             videoThread.Start(); audioThread.Start();
         }
-        internal void Cut() { ClearVideo();ClearAudio(); }
+        // A privacy cut ends the publisher. Losing the phone only ends the
+        // input, so an explicitly started system camera can wait in black.
+        internal void Cut() { ClearVideo(keepSystemDevice:false);ClearAudio(); }
+        internal void Disconnect() { ClearVideo(keepSystemDevice:true);ClearAudio(); }
         internal void NewSession() {
-            Cut(); VideoError=AudioError="";
+            Disconnect(); VideoError=AudioError="";
             Interlocked.Exchange(ref Lost,0);
         }
-        internal void ClearVideo() {
+        internal void ClearVideo(bool keepSystemDevice) {
             lock(videoGuard) {
-                videoEpoch=Native.vl_black(); vQueue.Clear();needKey=true;
+                videoEpoch=keepSystemDevice?Native.vl_video_gap():Native.vl_black();
+                vQueue.Clear();needKey=true;
                 ForgetVideo();
             }
             newVideo.Set();

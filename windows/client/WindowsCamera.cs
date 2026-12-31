@@ -20,7 +20,7 @@ namespace VeilLink {
     }
 
     internal sealed class WindowsCamera : IDisposable {
-        internal enum Status {Off,Starting,Ready,InUse,NoVideo,Restricted,Cut,Busy,Unavailable,Error,Stopping,Waiting,TimedOut}
+        internal enum Status {Off,Starting,Ready,InUse,NoVideo,Restricted,Cut,Busy,Unavailable,Error,Stopping,Waiting}
         internal enum Component {Missing,Legacy,Current}
         [DllImport("VeilCore.dll",CallingConvention=CallingConvention.Cdecl)]
         static extern Status vl_system_run_mode(IntPtr stop,uint width,uint height,uint rate);

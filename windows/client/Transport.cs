@@ -180,7 +180,7 @@ namespace VeilLink {
                             if(active!=c || Locked || done) break;
                             if(p.Type==3) {RoundTrip=Math.Max(-1,Math.Min(p.A,10000));continue;}
                             if(p.Type==4) {
-                                if((p.Flags&1)!=0) media.ClearVideo();
+                                if((p.Flags&1)!=0) media.ClearVideo(keepSystemDevice:true);
                                 if((p.Flags&2)!=0) media.ClearAudio();
                                 continue;
                             }
@@ -195,7 +195,7 @@ namespace VeilLink {
                 if(owns && !Locked && !done) Error="连接已断开，等待手机";
             } finally {
                 lock(gate) {
-                    if(active==c) {active=null;Peer="";media.Cut();}
+                    if(active==c) {active=null;Peer="";media.Disconnect();}
                 }
                 c.Close();
             }

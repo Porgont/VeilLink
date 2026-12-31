@@ -30,14 +30,26 @@ struct alignas(64) Bus {
     volatile LONG seq;
     uint32_t tag, tick, w, h, fps, enabled;
     // Previously reserved words. Older publishers use zero (automatic).
-    uint32_t preferred, privacyEpoch, reserved[7];
+    uint32_t preferred, privacyEpoch;
+    // Use reserved header space. Existing DirectShow / OBS readers keep
+    // their original offsets and 32-bit tick. The system device may now
+    // outlive a phone connection or even a complete 32-bit clock cycle.
+    uint32_t inputEpoch;
+    uint64_t frameTime;
+    uint32_t reserved[4];
     uint8_t planes[maxArea * 3 / 2];
     wchar_t allowed[1024];
     void begin() { InterlockedIncrement(&seq); }
     void end() { InterlockedIncrement(&seq); }
-    void clear() {
+    void stamp(uint64_t now=GetTickCount64()) {
+        frameTime=now;tick=static_cast<uint32_t>(now);
+    }
+    void clear(bool keepSystemDevice=false) {
         begin();
-        enabled=0; tick=0; tag=version; ++privacyEpoch;
+        enabled=0;stamp(0);++inputEpoch;
+        if(!keepSystemDevice || tag!=systemVersion || allowed[0]){
+            tag=version;++privacyEpoch;
+        }
         if (dimensions(w,h)) SecureZeroMemory(planes, w*h*3/2);
         end();
     }
@@ -63,7 +75,8 @@ struct Mapping {
         if(writer) {
             // Recover a mapping retained by a reader if a producer died mid-write.
             InterlockedExchange(&bus->seq,1);
-            bus->enabled=0; bus->tick=0; bus->tag=version; bus->preferred=0; ++bus->privacyEpoch;
+            bus->enabled=0; bus->stamp(0); bus->tag=version; bus->preferred=0;
+            ++bus->privacyEpoch; ++bus->inputEpoch;
             if (dimensions(bus->w,bus->h)) SecureZeroMemory(bus->planes, bus->w*bus->h*3/2);
             bus->w=0; bus->h=0; bus->fps=0;
             bus->end();

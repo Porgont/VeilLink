@@ -40,9 +40,9 @@ namespace VeilLink {
             }
             Start(prefs.Number("port",Pairing.DefaultPort,1024,65535));
             settings=ButtonAt("设置",397,18,83,37,Soft,Ink,OpenSettings);
-            pairButton=ButtonAt("配对手机",344,103,116,44,Mint,Deep,OpenPair,true);
+            pairButton=ButtonAt("配对手机",344,85,116,44,Mint,Deep,OpenPair,true);
             BuildCameraControls();
-            micButton=ButtonAt("麦克风设置",344,484,116,39,Soft,Ink,MicClick,true);
+            micButton=ButtonAt("麦克风设置",344,499,116,39,Soft,Ink,MicClick,true);
             panic=ButtonAt("紧急切断",24,614,456,52,DarkRed,Red,ToggleLock);
             panic.Font=Face(15*sc,true);
             if(!sandbox){
@@ -158,7 +158,10 @@ namespace VeilLink {
             pairButton.Label=pairButton.Enabled?Deep:Dim;
             panic.Background=locked?Teal:DarkRed;panic.Label=locked?Mint:Red;
             panic.Text=locked?"已切断  ·  手动解锁":"紧急切断"+(hotCut?"       Ctrl + Shift + F10":"");
-            if(tray!=null) tray.Text="VeilLink  ·  "+(locked?"已锁定":windowsCamera.Active?"系统相机已开启":connected?"传输中":"等待连接");
+            if(tray!=null){
+                string camera=windowsCamera.Current==WindowsCamera.Status.Waiting?"黑屏等待视频，恢复后自动共享":"系统相机已开启";
+                tray.Text="VeilLink  ·  "+(locked?"已锁定":windowsCamera.Active?camera:connected?"传输中":"等待连接");
+            }
             if(Visible){Invalidate();timer.Interval=media.Hearing?80:300;}else timer.Interval=900;
         }
         static double Level(int n){return n<1?0:Math.Max(0,Math.Min(1,1+Math.Log10(n/32768.0)/3));}
@@ -177,29 +180,29 @@ namespace VeilLink {
             T(g,"VeilLink",73,13,166,44,24,Ink,true,false,false,true);
             bool confined=prefs.Text("target")!="";
             T(g,confined?"已限定面捕程序":"本地传输",226,18,153,36,13,confined?Mint:Dim,false,true);
-            Box(g,PaintKit.Panel,24,73,456,145);
+            Box(g,PaintKit.Panel,24,68,456,118);
             Color state=locked?Red:connected?Mint:host==null?Gold:Muted;
-            Box(g,state,44,100,9,9,5);
-            T(g,locked?"紧急锁定":host==null?"服务未启动":connected?"正在接收":"等待手机连接",64,86,277,35,19,Ink,true);
+            Box(g,state,44,89,9,9,5);
+            T(g,locked?"紧急锁定":host==null?"服务未启动":connected?"正在接收":"等待手机连接",64,76,277,33,19,Ink,true);
             string detail=locked?"相机黑屏，麦克风静音":host==null?offline:
                 connected?host.Peer:host.Error!=""?host.Error:"扫码或手动输入 IP 和端口";
-            T(g,detail,44,123,295,27,13,Muted);
-            Rule(g,161,416,44);
-            T(g,"网络往返",44,173,74,30,13,Muted);
-            T(g,connected && host.RoundTrip>=0?host.RoundTrip+" ms":"—",119,171,79,31,16,Ink,true,false,false,true);
-            T(g,"视频解码",252,173,84,30,13,Muted);
-            T(g,video?Math.Round(fps)+" fps":"—",326,171,132,31,16,Ink,true,true,false,true);
+            T(g,detail,44,107,295,23,13,Muted);
+            Rule(g,137,416,44);
+            T(g,"网络往返",44,147,74,27,13,Muted);
+            T(g,connected && host.RoundTrip>=0?host.RoundTrip+" ms":"—",119,145,79,30,16,Ink,true,false,false,true);
+            T(g,"视频解码",252,147,84,27,13,Muted);
+            T(g,video?Math.Round(fps)+" fps":"—",326,145,132,30,16,Ink,true,true,false,true);
             DrawCamera(g,video);
-            Box(g,PaintKit.Panel,24,458,456,142);
-            T(g,"手机麦克风",44,472,147,30,16,Ink,true);
+            Box(g,PaintKit.Panel,24,480,456,122);
+            T(g,"手机麦克风",44,490,147,30,16,Ink,true);
             string route=media.Device==""?"未接入音频线":media.Muted || locked?"已静音":audio?"输出中":"就绪";
-            T(g,route,181,472,155,30,13,media.Device==""?Gold:audio?Mint:Muted);
+            T(g,route,181,490,155,30,13,media.Device==""?Gold:audio?Mint:Muted);
             string label=media.AudioError!=""?media.AudioError:audio?
                 (media.Rate==48000?"48":"44.1")+" kHz  ·  "+(media.Channels==2?
                    (media.InChannels==0?"双声道（设备未报告）":"双声道"):"单声道")+
                 (media.Device==""?"  ·  仅电平":""):"等待音频输入";
-            T(g,label,44,503,293,27,13,Muted);
-            Meter(g,544,"L",left);Meter(g,566,"R",right);
+            T(g,label,44,520,293,23,13,Muted);
+            Meter(g,554,"L",left);Meter(g,576,"R",right);
             T(g,!hotCut && !sandbox?"切断热键被占用，请使用上方按钮或托盘菜单":"关闭窗口后驻留托盘，右键托盘图标可退出",24,674,456,28,12,!hotCut && !sandbox?Gold:Dim,false,false,true);
         }
         protected override void Dispose(bool disposing){

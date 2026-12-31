@@ -18,7 +18,7 @@ void feed(veil::Bus& b,bool portrait,VideoMode native=VideoMode{}){
     int w=portrait?720:int(native.width),h=portrait?1280:int(native.height);
     b.begin();b.tag=veil::systemVersion;b.w=w;b.h=h;b.enabled=1;b.fps=native.fps;
     memset(b.planes,81,w*h);memset(b.planes+w*h,90,w*h/4);memset(b.planes+w*h*5/4,240,w*h/4);
-    b.tick=GetTickCount();b.end();
+    b.stamp();b.end();
 }
 
 struct Reader {
@@ -153,11 +153,11 @@ void gap(IClassFactory* factory,veil::Bus& bus,bool packed){
     Reader r;r.open(factory,channel,packed,mode);
     feed(bus,false,input);r.check(false,true);
     EXPECT(output.status()==State::InUse);
-    for(DWORD age:{maxDelay+25,850ul,3700ul,0ul}){
+    for(uint64_t age:{uint64_t(maxDelay+25),850ull,3700ull,5500ull,3600000ull,(1ull<<32)+10,0ull}){
         bus.begin();
         // A decoder reset disables the pixels even if the tick is recent.
         if(!age)bus.enabled=0;
-        bus.tick=GetTickCount()-age;bus.end();
+        bus.stamp(GetTickCount64()-age);bus.end();
         EXPECT(output.status()==State::Waiting);
         CHECK(r.reader->Flush(0));
         r.check(true,true);
@@ -169,12 +169,30 @@ void gap(IClassFactory* factory,veil::Bus& bus,bool packed){
         r.check(false,true);
         EXPECT(output.status()==State::InUse);
     }
-    bus.begin();bus.enabled=0;bus.tick=GetTickCount()-inputTimeoutMs;bus.end();
-    EXPECT(output.status()==State::TimedOut);
-    CHECK(r.reader->Flush(0));
-    r.check(true,true);r.check(true,true);
+    // Both disconnect and successful authentication drop pending input.
+    // A new source may use different dimensions and cadence.
+    auto epoch=bus.privacyEpoch;
+    for(int i=0;i<3;++i){
+        auto inputEpoch=bus.inputEpoch;
+        bus.clear(true);
+        EXPECT(bus.inputEpoch!=inputEpoch && bus.privacyEpoch==epoch);
+        EXPECT(output.status()==State::Waiting);
+        CHECK(r.reader->Flush(0));
+        r.check(true,true);r.check(true,true);
+        bus.clear(true);
+        r.check(true,true);
+        feed(bus,false,mode);
+        CHECK(r.reader->Flush(0));
+        r.check(false,false);
+        EXPECT(output.status()==State::InUse);
+    }
+    bus.clear(true);
+    EXPECT(output.status()==State::Waiting);
+    bus.clear();feed(bus,false,input);
+    EXPECT(output.status()==State::Cut);
+    CHECK(r.reader->Flush(0));r.check(true,true);
     output.close();bus.clear();
-    printf("%s short and extended gaps, black, same-reader recovery and timeout passed\n",packed?"YUY2":"NV12");
+    printf("%s long gaps, clock rollover, black, same-reader reconnect and privacy cut passed\n",packed?"YUY2":"NV12");
 }
 void test(HMODULE library){
     using Get=HRESULT(WINAPI*)(REFCLSID,REFIID,void**);
@@ -194,7 +212,7 @@ void test(HMODULE library){
     b.tag=veil::systemVersion;
     b.allowed[0]=L'*';EXPECT(p.open(id)==State::Restricted);
     b.allowed[0]=0;
-    b.tick=GetTickCount()-veil::expiryMs-1;EXPECT(p.open(id)==State::NoVideo);
+    b.stamp(GetTickCount64()-veil::expiryMs-1);EXPECT(p.open(id)==State::NoVideo);
     for(auto invalid:{VideoMode{0,480,30},VideoMode{1281,720,30},VideoMode{MAXDWORD,480,30},
                       VideoMode{4096,4096,30},VideoMode{1920,1080,0},VideoMode{1280,720,121},VideoMode{3840,2160,120}}){
         EXPECT(!invalid.valid() && p.open(id,invalid)==State::Error);

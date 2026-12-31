@@ -28,7 +28,7 @@ void updateScope() {
     if(!output.bus)return;
     auto& b=*output.bus;
     b.begin();
-    b.enabled=0;b.tick=0;++b.privacyEpoch;
+    b.enabled=0;b.stamp(0);++b.privacyEpoch;
     b.tag=route;
     b.preferred=preferred;
     wcscpy_s(b.allowed,allowed.c_str());
@@ -114,7 +114,7 @@ struct Decoder {
                     status=libyuv::I420Mirror(dst,ow,dst+n,ow/2,dst+n+n/4,ow/2,
                             b.planes,ow,b.planes+n,ow/2,b.planes+n+n/4,ow/2,ow,oh);
                 b.tag=route; b.w=ow; b.h=oh; b.enabled=!status; b.fps=fps;
-                if(!status)b.tick=GetTickCount();
+                if(!status)b.stamp();
                 b.end();
             }
         }
@@ -186,7 +186,7 @@ API BOOL vl_test_frame(){
     b.begin();
     b.w=1280;b.h=720;b.fps=60;
     memset(b.planes,128,b.w*b.h*3/2);
-    b.tag=route;b.enabled=route!=0;b.tick=GetTickCount();
+    b.tag=route;b.enabled=route!=0;b.stamp();
     b.end();
     return TRUE;
 }
@@ -224,20 +224,11 @@ API HRESULT vl_target(const wchar_t* path) {
     updateScope();
     return S_OK;
 }
-// Drop the pixels and reject any work from the old decoder. Only the
-// same system camera session may wait for the next keyframe. Keep the
-// timestamp of the last successful frame for the publisher's hard timeout.
+// A stalled or disconnected phone invalidates every queued frame. Keep
+// only an already started, unrestricted Windows device in black standby.
 API LONG vl_video_gap() {
     std::lock_guard lock(publication);
-    if(output.bus) {
-        auto& b=*output.bus;
-        if(route==systemVersion && b.tag==systemVersion && !b.allowed[0]){
-            b.begin();
-            b.enabled=0;
-            if(dimensions(b.w,b.h))SecureZeroMemory(b.planes,b.w*b.h*3/2);
-            b.end();
-        }else b.clear();
-    }
+    if(output.bus)output.bus->clear(route==systemVersion);
     return ++generation;
 }
 API LONG vl_black() {

@@ -32,7 +32,7 @@ namespace VeilLink {
                 (right?TextFormatFlags.Right:center?TextFormatFlags.HorizontalCenter:TextFormatFlags.Left));
         }
     }
-    internal sealed class ActionButton : Button {
+    internal class ActionButton : Button {
         internal Color Background,Label;
         internal float Roundness=12;
         bool hover,held;
@@ -48,12 +48,15 @@ namespace VeilLink {
         protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);hover=held=false;Invalidate();}
         protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);held=true;Invalidate();}
         protected override void OnMouseUp(MouseEventArgs e){base.OnMouseUp(e);held=false;Invalidate();}
+        protected virtual void DrawContent(Graphics g,Color ink){
+            PaintKit.Text(g,Text,Font,ink,ClientRectangle,false,true);
+        }
         protected override void OnPaint(PaintEventArgs e){
             var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;
             g.Clear(BackColor);
             var c=held?ControlPaint.Dark(Background,.12f):hover && Enabled?(Background==PaintKit.Mint?PaintKit.C(0x00664F):ControlPaint.Dark(Background,.04f)):Background;
             PaintKit.Fill(g,c,new RectangleF(0,0,Width-1,Height-1),Roundness);
-            PaintKit.Text(g,Text,Font,Enabled?Label:PaintKit.Dim,ClientRectangle,false,true);
+            DrawContent(g,Enabled?Label:PaintKit.Dim);
             if(Focused && ShowFocusCues)ControlPaint.DrawFocusRectangle(g,new Rectangle(5,5,Width-10,Height-10));
         }
     }

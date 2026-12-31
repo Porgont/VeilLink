@@ -118,7 +118,7 @@ namespace VeilLink {
             port=Numeric(375,332,86,1024,65535,dash.pair?.Port??Pairing.DefaultPort);
             port.Enabled=!(dash.host?.Connected??false);
             format=Choice(258,371,203);
-            format.AccessibleName="虚拟摄像头首选格式";
+            format.AccessibleName="普通模式首选格式";
             format.MaxDropDownItems=10;
             foreach(var item in Native.CameraFormats()){
                 formatIds.Add(item.Key);format.Items.Add(item.Value);
@@ -145,7 +145,7 @@ namespace VeilLink {
         }
         void CameraLabel() {
             bool registered=Platform.Installed() || Platform.Installed(true);
-            camera.Text=registered?"注销虚拟摄像头":"注册虚拟摄像头";
+            camera.Text=registered?"注销普通相机":"注册普通相机";
         }
         void CameraAction(){
             bool register=!(Platform.Installed() || Platform.Installed(true));
@@ -205,12 +205,12 @@ namespace VeilLink {
             T(g,"本地端口",43,332,109,31,15,Ink,true);
             T(g,dash.host!=null && dash.host.Connected?"停止传输后可改":"修改后请同步更新手机",156,332,205,31,12,Dim);
             T(g,"首选格式",43,370,90,31,15,Ink,true);
-            T(g,"重开面捕软件生效",126,370,128,31,12,Dim);
+            T(g,"仅普通模式",126,370,128,31,12,Dim);
             Box(g,PaintKit.Panel,24,485,456,105);
             T(g,"相机防误播",43,493,128,30,15,Ink,true);
             T(g,target==""?"所有应用可读取":"仅 "+Path.GetFileName(target)+" 可读",176,493,284,30,13,target==""?Gold:Mint,false,true);
-            T(g,"已限定时其他程序读到黑屏。直播仍应只采集模型输出。",24,604,456,27,13,Gold,false,false,true);
-            T(g,"VeilLink 0.1.6    ·    "+(dash.MuteShortcut?"Ctrl + Shift + F11  静音":"静音热键未注册"),24,627,456,24,12,Dim,false,false,true);
+            T(g,"指定程序后仅普通模式可用，其他程序只能读到黑屏。",24,604,456,27,13,Gold,false,false,true);
+            T(g,"VeilLink 0.1.7    ·    "+(dash.MuteShortcut?"Ctrl + Shift + F11  静音":"静音热键未注册"),24,627,456,24,12,Dim,false,false,true);
         }
     }
 }

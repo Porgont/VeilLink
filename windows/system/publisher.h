@@ -10,14 +10,13 @@
 
 namespace veil::systemcam {
 enum class State:int {Off, Starting, Ready, InUse, NoVideo, Restricted, Cut, Busy, Unavailable, Error, Stopping,
-                      Waiting, TimedOut};
-inline constexpr DWORD inputTimeoutMs=5000;
+                      Waiting};
 inline bool active(State state) noexcept {
     return state==State::Ready || state==State::InUse || state==State::Waiting;
 }
 
 // Nothing is sent until a reader requests a sample. The user must start this
-// output again after a lock, disconnect, timeout or change of access policy.
+// output again after a stop, lock or change of route or access policy.
 class Publisher {
     Mapping source;
     DWORD epoch=0;
@@ -40,16 +39,12 @@ class Publisher {
         if(b.allowed[0])return State::Restricted;
         if(epoch!=b.privacyEpoch)return State::Cut;
         if(b.tag!=systemVersion || !dimensions(b.w,b.h))return State::NoVideo;
-        // Take the frame timestamp first. A concurrent write between reading
-        // the clock and the timestamp could otherwise underflow a DWORD age.
-        const DWORD tick=b.tick;
+        // Opening requires live input. Once started, keep this device and
+        // its media type through arbitrarily long gaps, never a stale frame.
+        const auto tick=b.frameTime;
         MemoryBarrier();
-        const DWORD age=GetTickCount()-tick;
+        const auto age=GetTickCount64()-tick;
         if(opening)return b.enabled && age<=expiryMs?State::Ready:State::NoVideo;
-        // A stalled decoder may keep the device, never the last picture.
-        // The last good tick survives a decoder reset, so retries cannot
-        // extend the deadline. A real cut changes privacyEpoch immediately.
-        if(age>=inputTimeoutMs)return State::TimedOut;
         return b.enabled && age<=maxDelay?State::Ready:State::Waiting;
     }
     bool picture() noexcept {
@@ -111,6 +106,7 @@ class Publisher {
     }
     void run() noexcept {
         State check=State::Ready;
+        bool blank=false;
         while(WaitForSingleObject(cancel.h,0)==WAIT_TIMEOUT){
             check=gate();
             if(!active(check))break;
@@ -120,10 +116,19 @@ class Publisher {
                     if(!transfer(pipe.h,event.h,false,&code,sizeof(code),std::max<DWORD>(350,2000/mode.fps),cancel.h)||code!=request)break;
                     check=gate();
                     if(!active(check))break;
-                    bool ok=check==State::Ready && picture();
+                    // A reconnect can finish during conversion. Do not
+                    // send pixels from the previous connection in that case.
+                    const auto input=source.bus->inputEpoch;
+                    MemoryBarrier();
+                    bool ok=false;
+                    if(check==State::Ready){blank=false;ok=picture();}
                     check=gate();
                     if(!active(check) || WaitForSingleObject(cancel.h,0)!=WAIT_TIMEOUT)break;
-                    if(!ok || check!=State::Ready){cached=false;packet->blank();ok=false;}
+                    MemoryBarrier();
+                    if(!ok || check!=State::Ready || input!=source.bus->inputEpoch){
+                        cached=false;ok=false;
+                        if(!blank){packet->blank();blank=true;}
+                    }
                     if(!transfer(pipe.h,event.h,true,packet->wire(),packet->length(),125,cancel.h))break;
                     if(ok){last=GetTickCount();++served;}
                 }

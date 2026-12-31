@@ -23,12 +23,12 @@ int main(int argc,char** argv){
         auto& bus=*fixture.bus;
         bus.begin();bus.tag=veil::systemVersion;bus.w=width;bus.h=height;bus.fps=fps;bus.allowed[0]=0;bus.enabled=1;
         memset(bus.planes,81,area);memset(bus.planes+area,90,area/4);memset(bus.planes+area*5/4,240,area/4);
-        bus.tick=GetTickCount();bus.end();
+        bus.stamp();bus.end();
         std::atomic<bool> done{false};
         std::thread feeder([&]{
             unsigned i=0;
             while(!done){
-                bus.begin();bus.tick=GetTickCount();
+                bus.begin();bus.stamp();
                 memset(bus.planes,((i++/4)&1)?145:81,width*std::min<UINT32>(32,height/4));bus.end();
                 Sleep(1000/fps);
             }

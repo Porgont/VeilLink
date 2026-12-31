@@ -57,6 +57,68 @@ namespace VeilLink {
                 if(app.media.Frames==old || vl_test_route()!=2 || app.media.VideoError!="" || app.media.Width!=64)
                     throw new Exception("Keyframe recovery failed "+app.media.VideoError);
             }
+            // Real TLS and packet path, using only this test's disposable
+            // pairing and loopback socket. No Windows device is registered.
+            void CheckConnection(bool paired,bool video){
+                using(var client=new TcpClient("127.0.0.1",app.pair.Port)){
+                    client.ReceiveTimeout=client.SendTimeout=3000;
+                    using(var tls=new System.Net.Security.SslStream(client.GetStream(),false,
+                        (s,c,chain,errors)=>c!=null && c.GetRawCertData().SequenceEqual(app.pair.Cert.RawData))){
+                        tls.AuthenticateAsClient("VeilLink",null,System.Security.Authentication.SslProtocols.Tls12,false);
+                        var hello=new byte[Pairing.TokenSize+5];
+                        System.Text.Encoding.ASCII.GetBytes("VL01").CopyTo(hello,0);
+                        app.pair.Token.CopyTo(hello,4);
+                        if(!paired)hello[4]^=1;
+                        hello[hello.Length-1]=(byte)(video?1:2);
+                        tls.Write(hello,0,hello.Length);
+                        if(tls.ReadByte()!=(paired?0xA1:0xA0))throw new Exception("Unexpected pairing result");
+                        if(!paired || !video){
+                            if(camera.Current!=WindowsCamera.Status.Waiting || vl_test_route()!=0)
+                                throw new Exception("Output resumed without paired video");
+                            return;
+                        }
+                        void SendFrame(){
+                            var data=new byte[24+idr.Length];
+                            data[0]=1;data[1]=8;data[3]=30;
+                            BitConverter.GetBytes(IPAddress.HostToNetworkOrder(idr.Length)).CopyTo(data,4);
+                            timestamp+=33333;
+                            BitConverter.GetBytes(IPAddress.HostToNetworkOrder(timestamp)).CopyTo(data,8);
+                            data[19]=64;data[23]=48;
+                            idr.CopyTo(data,24);
+                            tls.Write(data,0,data.Length);
+                        }
+                        void Stream(){
+                            for(int i=0;i<6;++i){
+                                SendFrame();
+                                if(SpinWait.SpinUntil(()=>camera.Current==WindowsCamera.Status.Ready &&
+                                    app.media.Seeing && app.media.Width==64 && vl_test_route()==2,120))return;
+                            }
+                            throw new Exception("Video did not resume after TLS reconnect: "+app.media.VideoError);
+                        }
+                        Stream();
+                        // A video flush must immediately discard the picture.
+                        var flush=new byte[24];flush[0]=4;flush[1]=1;
+                        tls.Write(flush,0,flush.Length);
+                        WaitForGap();Stream();
+                    }
+                }
+            }
+            void DisconnectAfter(bool paired,bool video){
+                CheckConnection(paired,video);
+                if(!SpinWait.SpinUntil(()=>!app.host.Connected,3000))throw new Exception("Phone stayed connected");
+                WaitForGap();
+                if(camera.Output.Width!=720 || camera.Output.Height!=1280 || camera.Output.Rate!=30)
+                    throw new Exception("Device profile changed during reconnect");
+            }
+            void CheckGuide(bool system){
+                var normal=FindButton("普通模式");
+                var windows=FindButton("系统相机");
+                string a=normal.AccessibleDescription,b=windows.AccessibleDescription;
+                if(!a.Contains("常规面捕") || !a.Contains("指定程序") || !a.Contains("VeilLink Camera") ||
+                   !b.Contains("VRChat") || !b.Contains("其他程序") || !b.Contains("Windows 虚拟摄像头") ||
+                   a.StartsWith("已选中")!=!system || b.StartsWith("已选中")!=system ||
+                   normal.Bounds.IntersectsWith(windows.Bounds))throw new Exception("Camera mode guidance incorrect");
+            }
             Button FindButton(string text){return app.Controls.OfType<Button>().Single(b=>b.Text==text);}
             void Click(string text){
                 app.Show();Application.DoEvents();app.UpdateView();
@@ -69,6 +131,7 @@ namespace VeilLink {
             ComboBox Pick(string name){return app.Controls.OfType<ComboBox>().Single(b=>b.AccessibleName==name);}
             if(!SpinWait.SpinUntil(()=>vl_test_preference()!=uint.MaxValue,2000))
                 throw new Exception("Cannot reach the test decoder");
+            CheckGuide(false);
             Frame(1);
             Click("停止普通输出");Frame(0);
             Click("开启普通输出");Frame(1);
@@ -79,7 +142,8 @@ namespace VeilLink {
             size.SelectedItem="3840 × 2160";
             if(rate.Items.Contains("120 fps") || !rate.Items.Contains("60 fps"))throw new Exception("UHD FPS");
             size.SelectedItem="1280 × 720";rate.SelectedItem="60 fps";
-            app.media.ClearVideo();app.UpdateView();
+            CheckGuide(true);
+            app.media.ClearVideo(keepSystemDevice:true);app.UpdateView();
             Render(app,Path.Combine(dir,"dashboard-system.png"));
             camera.Start(new CameraMode(640,480,20));
             Await(WindowsCamera.Status.NoVideo,false);
@@ -102,7 +166,7 @@ namespace VeilLink {
             Click("开启系统相机");Await(WindowsCamera.Status.Ready,true);
             if(camera.Output.Width!=1080 || camera.Output.Height!=1920 || camera.Output.Rate!=60)
                 throw new Exception("Portrait follow failed");
-            Click("普通模式");
+            Click("普通模式");CheckGuide(false);
             if(!SpinWait.SpinUntil(()=>!camera.Active,3000))throw new Exception("Mode did not stop");
             Frame(0);Click("开启普通输出");Frame(1);Click("系统相机");
             size.SelectedItem="1920 × 1080";rate.SelectedItem="120 fps";
@@ -113,22 +177,28 @@ namespace VeilLink {
             if(!app.SaveTarget(""))throw new Exception("Target could not be cleared");
             Frame();camera.Start(new CameraMode(640,480,30));Await(WindowsCamera.Status.Ready,true);
             PushKey(450);WaitForGap();
-            app.media.ClearVideo();Frame();
+            app.media.Cut();Frame();
             Await(WindowsCamera.Status.Cut,false);
-            Frame();camera.Start(new CameraMode(640,480,20));Await(WindowsCamera.Status.Ready,true);
-            Await(WindowsCamera.Status.Waiting,true);
-            long began=app.media.LastVideo;
-            Await(WindowsCamera.Status.TimedOut,false,6500);
-            if(EnvironmentTick.Now-began<4900)throw new Exception("Timeout too early");
-            Frame();
-            Render(app,Path.Combine(dir,"dashboard-timeout.png"));
+            Frame();camera.Start(new CameraMode(720,1280,30));Await(WindowsCamera.Status.Ready,true);
+            app.media.Disconnect();WaitForGap();
+            if(SpinWait.SpinUntil(()=>!camera.Active || camera.Current!=WindowsCamera.Status.Waiting,5500))
+                throw new Exception("Windows camera stopped while waiting for video");
+            CheckGuide(true);
+            DisconnectAfter(false,true);
+            DisconnectAfter(true,false);
+            DisconnectAfter(true,true);
+            DisconnectAfter(true,true);
+            Render(app,Path.Combine(dir,"dashboard-reconnect.png"));
+            Click("停止系统相机");Await(WindowsCamera.Status.Off,false);
+            app.media.NewSession();Frame();
             if(camera.Active)throw new Exception("Sharing restarted without a click");
+            Console.WriteLine("Mode guidance, black standby over 5 s, unpaired and audio-only input, TLS reconnect, flush and manual stop passed");
             camera.Start(new CameraMode(640,480,20));Await(WindowsCamera.Status.Ready,true);
             PushKey(450);WaitForGap();
             app.Panic();
             if(!SpinWait.SpinUntil(()=>!camera.Active,3000) || !app.IsLocked)
                 throw new Exception("Emergency cut failed to stop the camera");
-            Console.WriteLine("Isolated system camera start, decoded IDR recovery, stop, restriction, disconnect, 5 s expiry and emergency cut passed");
+            Console.WriteLine("Isolated system camera start, decoded IDR recovery, stop, restriction, disconnect and emergency cut passed");
         }
         static void Render(Form f,string path) {
             f.ShowInTaskbar=false;
