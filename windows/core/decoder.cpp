@@ -21,12 +21,14 @@ namespace {
 Mapping output;
 std::mutex publication;
 LONG generation = 0;
+DWORD preferred=0;
 std::wstring allowed;
 void updateScope() {
     if(!output.bus)return;
     auto& b=*output.bus;
     b.begin();
-    b.enabled=0;b.tick=0;
+    b.enabled=0;b.tick=0;++b.privacyEpoch;
+    b.preferred=preferred;
     wcscpy_s(b.allowed,allowed.c_str());
     b.end();
 }
@@ -166,6 +168,21 @@ API HRESULT vl_start() {
     if(!output.open(true)) return E_ACCESSDENIED;
     updateScope();
     return MFStartup(MF_VERSION, MFSTARTUP_LITE);
+}
+#ifdef VEILLINK_TEST_BUS
+API DWORD vl_test_preference(){
+    std::lock_guard lock(publication);
+    return output.bus?output.bus->preferred:UINT32_MAX;
+}
+#endif
+API void vl_prefer(DWORD subtype){
+    std::lock_guard lock(publication);
+    preferred=subtype;
+    if(output.bus){
+        output.bus->begin();
+        output.bus->preferred=preferred;
+        output.bus->end();
+    }
 }
 API HRESULT vl_target(const wchar_t* path) {
     if(!path || wcslen(path)>=1024)return E_INVALIDARG;

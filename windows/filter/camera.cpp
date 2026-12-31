@@ -4,6 +4,7 @@
 #include <ksmedia.h>
 #include <ksproxy.h>
 #include <chrono>
+#include <future>
 #include <thread>
 #include <mutex>
 #include <string>
@@ -57,6 +58,11 @@ class Capture final : public IPin, public IAMStreamConfig, public IKsPropertySet
     IBaseFilter* owner;
     FrameReader source;
     Format mode;
+    std::vector<Format> capabilities;
+    const std::vector<Format>& modes(){
+        if(capabilities.empty())capabilities=available(mode);
+        return capabilities;
+    }
     ComPtr<IPin> downstream;
     ComPtr<IMemInputPin> input;
     ComPtr<IMemAllocator> alloc;
@@ -73,7 +79,7 @@ class Capture final : public IPin, public IAMStreamConfig, public IKsPropertySet
         auto hr=negotiate(sink.Get(),requested);
         if(SUCCEEDED(hr)) hr=connection.copy(*mt);
         if(FAILED(hr)) { peer->Disconnect(); alloc.Reset(); return hr; }
-        mode=requested; downstream=peer; input=sink;
+        mode=requested; capabilities.clear(); downstream=peer; input=sink;
         return S_OK;
     }
     HRESULT negotiate(IMemInputPin* sink,const Format& f) {
@@ -88,15 +94,19 @@ class Capture final : public IPin, public IAMStreamConfig, public IKsPropertySet
         if(actual.cbBuffer<(LONG)f.size()) return E_FAIL;
         return sink->NotifyAllocator(alloc.Get(),FALSE);
     }
-    void loop(ComPtr<IReferenceClock> clock,REFERENCE_TIME base) noexcept {
+    void loop(ComPtr<IReferenceClock> clock,REFERENCE_TIME base,std::promise<HRESULT> started) noexcept {
         using namespace std::chrono;
-        CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+        const HRESULT com=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
         timeBeginPeriod(1);
         auto next=steady_clock::now(), start=next;
         const auto period=nanoseconds(mode.interval*100);
         REFERENCE_TIME previous=-1;
+        bool announced=false;
         try {
-            while(WaitForSingleObject(quit,0)==WAIT_TIMEOUT) {
+            PixelWriter writer(mode);
+            started.set_value(writer.ready()?S_OK:VFW_E_TYPE_NOT_ACCEPTED);
+            announced=true;
+            while(writer.ready() && WaitForSingleObject(quit,0)==WAIT_TIMEOUT) {
                 if(!playing) {
                     WaitForSingleObject(quit,10); next=steady_clock::now(); continue;
                 }
@@ -111,8 +121,8 @@ class Capture final : public IPin, public IAMStreamConfig, public IKsPropertySet
                 if(FAILED(alloc->GetBuffer(&sample,nullptr,nullptr,0))) break;
                 BYTE* buf=nullptr;
                 if(FAILED(sample->GetPointer(&buf)) || sample->GetSize()<(LONG)mode.size()) break;
-                source.draw(buf,mode);
-                sample->SetActualDataLength((LONG)mode.size());
+                DWORD used=source.draw(buf,mode,writer);
+                if(!used || FAILED(sample->SetActualDataLength(LONG(used))))break;
                 REFERENCE_TIME t=0;
                 if(clock && SUCCEEDED(clock->GetTime(&t))) t-=base;
                 else t=duration_cast<nanoseconds>(now-start).count()/100;
@@ -126,10 +136,12 @@ class Capture final : public IPin, public IAMStreamConfig, public IKsPropertySet
                 if(WaitForSingleObject(quit,0)!=WAIT_TIMEOUT) break;
                 if(input->Receive(sample.Get())!=S_OK) break;
             }
-        } catch(...) {}
+        } catch(...) {
+            if(!announced)started.set_value(E_FAIL);
+        }
         timeEndPeriod(1);
         clock.Reset();
-        CoUninitialize();
+        if(SUCCEEDED(com))CoUninitialize();
     }
 public:
     explicit Capture(IBaseFilter* filter):owner(filter),mode(source.preferred()) {}
@@ -141,9 +153,21 @@ public:
         if(worker.joinable()) return S_OK;
         CHECK(alloc->Commit());
         ResetEvent(quit);
-        try {worker=std::thread(&Capture::loop,this,ComPtr<IReferenceClock>(clock),base);}
-        catch(...) {alloc->Decommit();return E_OUTOFMEMORY;}
-        return S_OK;
+        HRESULT result=E_FAIL;
+        try {
+            std::promise<HRESULT> started;
+            auto status=started.get_future();
+            worker=std::thread(&Capture::loop,this,ComPtr<IReferenceClock>(clock),base,std::move(started));
+            // Report codec startup errors to the caller instead of silently
+            // succeeding and leaving the downstream graph waiting for a frame.
+            result=status.get();
+        } catch(...) {result=E_OUTOFMEMORY;}
+        if(FAILED(result)){
+            playing=false;SetEvent(quit);
+            alloc->Decommit();
+            if(worker.joinable())worker.join();
+        }
+        return result;
     }
     void pause(){playing=false;}
     void stop() {
@@ -171,8 +195,22 @@ public:
         if(!peer) return E_POINTER;
         if(downstream) return VFW_E_ALREADY_CONNECTED;
         if(proposed && proposed->pbFormat) return offer(peer,proposed);
-        for(auto& f:available(mode)) {
-            if(proposed && proposed->subtype!=GUID_NULL && proposed->subtype!=f.subtype()) continue;
+        if(proposed && proposed->majortype!=GUID_NULL && proposed->majortype!=MEDIATYPE_Video)
+            return VFW_E_TYPE_NOT_ACCEPTED;
+        const PixelSpec* requested=nullptr;
+        if(proposed && proposed->subtype!=GUID_NULL){
+            requested=findPixel(proposed->subtype);
+            if(!requested)return VFW_E_TYPE_NOT_ACCEPTED;
+        }
+        if(proposed && proposed->formattype!=GUID_NULL && proposed->formattype!=FORMAT_VideoInfo &&
+           proposed->formattype!=FORMAT_VideoInfo2)return VFW_E_TYPE_NOT_ACCEPTED;
+        for(auto f:modes()) {
+            if(requested && requested!=f.pixel){
+                // Accept explicit FOURCC aliases through a mode with matching packing.
+                if(requested->packing!=f.pixel->packing || requested->bits!=f.pixel->bits)continue;
+                f.pixel=requested;
+            }
+            if(proposed && proposed->formattype!=GUID_NULL)f.info2=proposed->formattype==FORMAT_VideoInfo2;
             Type mt; CHECK(f.make(&mt));
             if(SUCCEEDED(offer(peer,&mt))) return S_OK;
         }
@@ -209,7 +247,7 @@ public:
     STDMETHODIMP QueryAccept(const AM_MEDIA_TYPE* mt) override {Format f;return f.parse(mt)?S_OK:S_FALSE;}
     STDMETHODIMP EnumMediaTypes(IEnumMediaTypes** e) override {
         if(!e)return E_POINTER;
-        *e=new(std::nothrow) MediaEnum(available(mode));
+        *e=new(std::nothrow) MediaEnum(modes());
         return *e?S_OK:E_OUTOFMEMORY;
     }
     STDMETHODIMP QueryInternalConnections(IPin**,ULONG*) override {return E_NOTIMPL;}
@@ -222,26 +260,26 @@ public:
         if(downstream) return VFW_E_ALREADY_CONNECTED;
         Format f;
         if(mt && !f.parse(mt,Format::Context::Configuration)) return VFW_E_INVALIDMEDIATYPE;
-        mode=mt?f:source.preferred();return S_OK;
+        mode=mt?f:source.preferred();capabilities.clear();return S_OK;
     }
     STDMETHODIMP GetFormat(AM_MEDIA_TYPE** mt) override {return mode.allocate(mt);}
     STDMETHODIMP GetNumberOfCapabilities(int* n,int* size) override {
         if(!n || !size)return E_POINTER;
-        *n=(int)available(mode).size();*size=sizeof(VIDEO_STREAM_CONFIG_CAPS);return S_OK;
+        *n=(int)modes().size();*size=sizeof(VIDEO_STREAM_CONFIG_CAPS);return S_OK;
     }
     STDMETHODIMP GetStreamCaps(int index,AM_MEDIA_TYPE** mt,BYTE* caps) override {
         if(!caps || !mt)return E_POINTER;
-        auto list=available(mode);
+        const auto& list=modes();
         if(index<0 || index>=(int)list.size())return S_FALSE;
         auto f=list[index];
         auto& c=*(VIDEO_STREAM_CONFIG_CAPS*)caps;
-        c={}; c.guid=FORMAT_VideoInfo;
+        c={}; c.guid=f.headerType();
         c.InputSize=c.MinCroppingSize=c.MaxCroppingSize=c.MinOutputSize=c.MaxOutputSize={f.w,f.h};
         c.CropGranularityX=c.CropGranularityY=c.OutputGranularityX=c.OutputGranularityY=1;
         c.CropAlignX=c.CropAlignY=1;
-        c.MinFrameInterval=std::min<REFERENCE_TIME>(83333,mode.interval);
+        c.MinFrameInterval=std::max(f.fastest(),std::min<REFERENCE_TIME>(83333,mode.interval));
         c.MaxFrameInterval=10000000;
-        c.MinBitsPerSecond=(LONG)(f.size()*8);
+        c.MinBitsPerSecond=f.pixel->compressed()?0:(LONG)(f.size()*8);
         c.MaxBitsPerSecond=(LONG)std::min<LONGLONG>(LONG_MAX,f.size()*80000000LL/c.MinFrameInterval);
         return f.allocate(mt);
     }
@@ -361,6 +399,14 @@ HRESULT put(const std::wstring& path,LPCWSTR value,LPCWSTR data) {
 extern "C" BOOL WINAPI DllMain(HINSTANCE h,DWORD why,LPVOID){
     if(why==DLL_PROCESS_ATTACH) module=h;
     return TRUE;
+}
+// The receiver lists the exact same subtypes as its matching camera component.
+// This metadata query does not construct a filter or access a video buffer.
+extern "C" __declspec(dllexport) const char* __cdecl vl_camera_format(unsigned index,DWORD* code){
+    if(!code || index>=std::size(pixelTypes))return nullptr;
+    const auto& p=pixelTypes[index];
+    *code=p.installed()?p.id.Data1:0;
+    return p.name;
 }
 STDAPI DllGetClassObject(REFCLSID id,REFIID iid,void** pp) {
     if(!pp)return E_POINTER;

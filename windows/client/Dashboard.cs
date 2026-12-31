@@ -28,6 +28,7 @@ namespace VeilLink {
         internal Dashboard(string directory,bool test=false):base("VeilLink",504,620) {
             home=directory;sandbox=test;
             prefs=new Preferences(home);
+            Native.vl_prefer(prefs.CameraFormat);
             media.Gain=prefs.Number("gain",100,0,300);media.Delay=prefs.Number("delay",0,0,500);
             media.Muted=prefs.Text("muted")=="yes";
             locked=prefs.Text("locked")=="yes";

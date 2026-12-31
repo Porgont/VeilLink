@@ -97,7 +97,8 @@ namespace VeilLink {
 
     internal sealed class OptionsWindow:ScreenForm {
         readonly Dashboard dash;
-        readonly ComboBox cable;
+        readonly ComboBox cable,format;
+        readonly List<uint> formatIds=new List<uint>();
         readonly NumericUpDown gain,delay,port;
         List<string> ids;
         string target="";
@@ -116,8 +117,15 @@ namespace VeilLink {
             },true);
             port=Numeric(375,332,86,1024,65535,dash.pair?.Port??Pairing.DefaultPort);
             port.Enabled=!(dash.host?.Connected??false);
-            camera=ButtonAt("",42,410,203,40,Soft,Ink,CameraAction,true);
-            revoke=ButtonAt("撤销所有配对",257,410,204,40,DarkRed,Red,()=>{
+            format=Choice(258,371,203);
+            format.AccessibleName="虚拟摄像头首选格式";
+            format.MaxDropDownItems=10;
+            foreach(var item in Native.CameraFormats()){
+                formatIds.Add(item.Key);format.Items.Add(item.Value);
+            }
+            format.SelectedIndex=Math.Max(0,formatIds.IndexOf(dash.prefs.CameraFormat));
+            camera=ButtonAt("",42,416,203,40,Soft,Ink,CameraAction,true);
+            revoke=ButtonAt("撤销所有配对",257,416,204,40,DarkRed,Red,()=>{
                 if(!Confirm("立即锁定并撤销所有手机的配对？\n之后需要使用新配对码。"))return;
                 dash.Revoke();Close();
             },true);
@@ -171,6 +179,11 @@ namespace VeilLink {
                 }
             }
             if(target!=dash.prefs.Text("target") && !dash.SaveTarget(target))return;
+            uint selected=formatIds[Math.Max(0,format.SelectedIndex)];
+            if(selected!=dash.prefs.CameraFormat){
+                if(!dash.prefs.Put("cameraFormat",selected)){Explain("无法保存相机格式，请检查配置目录的写入权限。");return;}
+                Native.vl_prefer(selected);
+            }
             string dest=ids[Math.Max(0,cable.SelectedIndex)];
             dash.prefs.Put("device",dest);dash.media.Select(dest=="off"?"":dest);
             dash.media.Gain=(int)gain.Value;dash.prefs.Put("gain",gain.Value);
@@ -191,12 +204,13 @@ namespace VeilLink {
             Box(g,PaintKit.Panel,24,321,456,153);
             T(g,"本地端口",43,332,109,31,15,Ink,true);
             T(g,dash.host!=null && dash.host.Connected?"停止传输后可改":"修改后请同步更新手机",156,332,205,31,12,Dim);
-            T(g,"虚拟摄像头  ·  仅当前 Windows 用户",43,372,421,28,13,Muted);
+            T(g,"首选格式",43,370,90,31,15,Ink,true);
+            T(g,"重开面捕软件生效",126,370,128,31,12,Dim);
             Box(g,PaintKit.Panel,24,485,456,105);
             T(g,"相机防误播",43,493,128,30,15,Ink,true);
             T(g,target==""?"所有应用可读取":"仅 "+Path.GetFileName(target)+" 可读",176,493,284,30,13,target==""?Gold:Mint,false,true);
             T(g,"已限定时其他程序读到黑屏。直播仍应只采集模型输出。",24,604,456,27,13,Gold,false,false,true);
-            T(g,"VeilLink 0.1.1    ·    "+(dash.MuteShortcut?"Ctrl + Shift + F11  静音":"静音热键未注册"),24,627,456,24,12,Dim,false,false,true);
+            T(g,"VeilLink 0.1.2    ·    "+(dash.MuteShortcut?"Ctrl + Shift + F11  静音":"静音热键未注册"),24,627,456,24,12,Dim,false,false,true);
         }
     }
 }

@@ -7,6 +7,26 @@ namespace VeilLink {
         const string Dll = "VeilCore.dll";
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int vl_start();
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int vl_black();
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern void vl_prefer(uint format);
+        [DllImport("VeilCamera.dll", ExactSpelling=true, CallingConvention=CallingConvention.Cdecl)]
+        static extern IntPtr vl_camera_format(uint index,out uint code);
+        internal static IEnumerable<KeyValuePair<uint,string>> CameraFormats(){
+            yield return new KeyValuePair<uint,string>(0,"自动（推荐）");
+            for(uint index=0;;++index){
+                var name=vl_camera_format(index,out uint code);
+                if(name==IntPtr.Zero)yield break;
+                if(code==0)continue;
+                string label=Marshal.PtrToStringAnsi(name);
+                switch(label){
+                    case "MJPG":label="MJPEG";break;
+                    case "H264":label="H.264";break;
+                    case "HEVC":label="HEVC / H.265";break;
+                    case "VP80":label="VP8";break;
+                    case "VP90":label="VP9";break;
+                }
+                yield return new KeyValuePair<uint,string>(code,label);
+            }
+        }
         [DllImport(Dll, CharSet=CharSet.Unicode, ExactSpelling=true,CallingConvention=CallingConvention.Cdecl)]
         internal static extern int vl_target(string allowedProgram);
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern void vl_reset_decoder();

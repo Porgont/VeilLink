@@ -1,4 +1,4 @@
-param([string]$Version = '0.1.1', [string]$AndroidVersion = '0.1.0')
+param([string]$Version = '0.1.2', [string]$AndroidVersion = '0.1.0')
 . "$PSScriptRoot/Deps.ps1"
 $bin = Join-Path $work 'bin'
 $bundle = Join-Path $work ('package-'+[Guid]::NewGuid().ToString('N'))

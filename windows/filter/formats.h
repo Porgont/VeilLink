@@ -1,5 +1,5 @@
 #pragma once
-#include "bus.h"
+#include "pixels.h"
 #include <dshow.h>
 #include <dvdmedia.h>
 #include <libyuv.h>
@@ -38,81 +38,6 @@ struct Type : public AM_MEDIA_TYPE {
         static_cast<AM_MEDIA_TYPE&>(*this)={};
     }
 };
-struct Format {
-    int w=1280,h=720;
-    REFERENCE_TIME interval=333333;
-    int layout=0; // 0 BGR24 (bottom up), 1 YUY2, 2 NV12
-    GUID subtype() const {
-        return layout==0?MEDIASUBTYPE_RGB24:(layout==1?MEDIASUBTYPE_YUY2:MEDIASUBTYPE_NV12);
-    }
-    DWORD size() const {
-        return layout==0?((w*3+3)&~3)*h:(layout==1?w*h*2:w*h*3/2);
-    }
-    HRESULT make(AM_MEDIA_TYPE* mt) const {
-        if(!mt) return E_POINTER;
-        auto v=(VIDEOINFOHEADER*)CoTaskMemAlloc(sizeof(VIDEOINFOHEADER));
-        if(!v) return E_OUTOFMEMORY;
-        *v={}; *mt={};
-        mt->majortype=MEDIATYPE_Video;
-        mt->subtype=subtype();
-        mt->formattype=FORMAT_VideoInfo;
-        mt->pbFormat=(BYTE*)v;
-        mt->cbFormat=sizeof(*v);
-        mt->bFixedSizeSamples=TRUE;
-        mt->lSampleSize=size();
-        v->AvgTimePerFrame=interval;
-        v->dwBitRate=(DWORD)std::min<LONGLONG>(UINT32_MAX,size()*80000000LL/interval);
-        auto& b=v->bmiHeader;
-        b.biSize=sizeof(b); b.biWidth=w; b.biHeight=h; b.biPlanes=1;
-        b.biBitCount=layout==0?24:(layout==1?16:12);
-        b.biCompression=layout==0?BI_RGB:mt->subtype.Data1;
-        b.biSizeImage=size();
-        return S_OK;
-    }
-    HRESULT allocate(AM_MEDIA_TYPE** p) const {
-        if(!p) return E_POINTER;
-        *p=(AM_MEDIA_TYPE*)CoTaskMemAlloc(sizeof(AM_MEDIA_TYPE));
-        if(!*p) return E_OUTOFMEMORY;
-        auto hr=make(*p);
-        if(FAILED(hr)) { CoTaskMemFree(*p); *p=nullptr; }
-        return hr;
-    }
-    enum class Context { Connection, Configuration };
-    bool parse(const AM_MEDIA_TYPE* mt, Context context=Context::Connection) {
-        if(!mt || mt->majortype!=MEDIATYPE_Video || !mt->pbFormat ||
-            mt->formattype!=FORMAT_VideoInfo || mt->cbFormat<sizeof(VIDEOINFOHEADER)) return false;
-        const auto& v=*(const VIDEOINFOHEADER*)mt->pbFormat;
-        auto& b=v.bmiHeader;
-        if(!dimensions(b.biWidth,b.biHeight) || b.biPlanes!=1 || b.biSize<sizeof(BITMAPINFOHEADER))return false;
-        if(mt->subtype==MEDIASUBTYPE_RGB24) layout=0;
-        else if(mt->subtype==MEDIASUBTYPE_YUY2) layout=1;
-        else if(mt->subtype==MEDIASUBTYPE_NV12) layout=2;
-        else return false;
-        w=b.biWidth; h=b.biHeight;
-        interval=v.AvgTimePerFrame?v.AvgTimePerFrame:333333;
-        if(interval<20833 || interval>10000000)return false;
-        // Unity changes the subtype, dimensions and frame interval of GetFormat()
-        // but leaves the old RGB bit depth, compression and sizes in SetFormat().
-        // This step selects a mode only. make() regenerates ALL derived fields.
-        // Never accept stale buffer metadata during the actual pin connection.
-        if(context==Context::Configuration)return true;
-        return b.biBitCount==(layout==0?24:layout==1?16:12) &&
-               b.biCompression==(layout==0?BI_RGB:mt->subtype.Data1) &&
-               (!b.biSizeImage || b.biSizeImage>=size()) &&
-               (!mt->lSampleSize || mt->lSampleSize>=size());
-    }
-};
-inline std::vector<Format> available(Format first) {
-    std::vector<Format> formats{first};
-    const int modes[][2]={{1280,720},{640,480},{1920,1080},{720,1280},{1080,1920},{640,360},
-        {960,540},{854,480},{1280,960},{2560,1440},{3840,2160},{800,600},{320,240},{176,144},{480,640}};
-    for(auto& res:modes) for(int layout:{0,1,2}) {
-        if(res[0]!=first.w || res[1]!=first.h || layout!=first.layout)
-            formats.push_back({res[0],res[1],333333,layout});
-    }
-    return formats;
-}
-
 class FrameReader {
     Mapping map;
     wchar_t process[1024]{};
@@ -124,23 +49,17 @@ class FrameReader {
     }
     std::vector<BYTE> copy, fit;
     ULONGLONG nextTry=0;
-    void black(BYTE* dest,const Format& f) {
-        auto n=f.w*f.h;
-        if(!f.layout) memset(dest,0,f.size());
-        else if(f.layout==1) std::fill_n((uint16_t*)dest,n,(uint16_t)0x8010);
-        else {memset(dest,16,n); memset(dest+n,128,n/2);}
-    }
-    bool snapshot(int& w,int& h,LONG& seq) {
+    bool snapshot(int& w,int& h,DWORD& tick,DWORD& epoch) {
         if(!map.bus && GetTickCount64()>=nextTry) {
             map.open(false); nextTry=GetTickCount64()+250;
         }
         if(!map.bus) return false;
         auto& b=*map.bus;
         for(int attempt=0;attempt<4;++attempt) {
-            seq=b.seq; MemoryBarrier();
+            LONG seq=b.seq; MemoryBarrier();
             if(seq&1) { Sleep(1); continue; }
-            w=b.w; h=b.h;
-            if(!allowed(b) || b.tag!=version || !b.enabled || GetTickCount()-b.tick>expiryMs || !dimensions(w,h))
+            w=b.w; h=b.h; tick=b.tick; epoch=b.privacyEpoch;
+            if(!allowed(b) || b.tag!=version || !b.enabled || GetTickCount()-tick>expiryMs || !dimensions(w,h))
                 return false;
             copy.resize(w*h*3/2);
             memcpy(copy.data(),b.planes,copy.size());
@@ -155,17 +74,31 @@ public:
         if(!size || size>=1024)process[0]=0;
     }
     Format preferred() {
-        if(map.open(false)) {
-            auto& b=*map.bus;
-            if(b.tag==version && b.enabled && dimensions(b.w,b.h) && GetTickCount()-b.tick<=expiryMs) {
-                return {(int)b.w,(int)b.h,10000000/std::clamp(b.fps,1u,480u),0};
+        Format f;
+        if(!map.open(false))return f;
+        auto& b=*map.bus;
+        for(int i=0;i<4;++i){
+            LONG seq=b.seq;MemoryBarrier();
+            if(seq&1){Sleep(1);continue;}
+            uint32_t w=b.w,h=b.h,fps=b.fps,choice=b.preferred;
+            bool current=b.enabled && GetTickCount()-b.tick<=expiryMs;
+            MemoryBarrier();
+            if(b.seq!=seq || b.tag!=version)continue;
+            if(current && dimensions(w,h)){
+                f.w=int(w);f.h=int(h);f.interval=10000000/std::clamp(fps,1u,480u);
             }
+            if(choice)for(const auto& p:pixelTypes){
+                if(p.id.Data1==choice && p.supports(f.w,f.h) && p.installed()){
+                    f.pixel=&p;f.interval=std::max(f.interval,f.fastest());break;
+                }
+            }
+            break;
         }
-        return {};
+        return f;
     }
-    void draw(BYTE* dest,const Format& f) {
-        int sw=0,sh=0; LONG seq=0;
-        if(!snapshot(sw,sh,seq)) { black(dest,f); return; }
+    DWORD draw(BYTE* dest,const Format& f,PixelWriter& writer) {
+        int sw=0,sh=0; DWORD tick=0,epoch=0;
+        if(!snapshot(sw,sh,tick,epoch)) return writer.black(dest);
         auto* y=copy.data();
         const int n=f.w*f.h, sn=sw*sh;
         if(sw!=f.w || sh!=f.h) {
@@ -178,21 +111,14 @@ public:
             int uv=top/2*(f.w/2)+left/2;
             if(libyuv::I420Scale(y,sw,y+sn,sw/2,y+sn+sn/4,sw/2,sw,sh,
                 fit.data()+top*f.w+left,f.w,fit.data()+n+uv,f.w/2,fit.data()+n+n/4+uv,f.w/2,dw,dh,
-                libyuv::kFilterBilinear)) { black(dest,f); return; }
+                libyuv::kFilterBilinear)) return writer.black(dest);
             y=fit.data();
         }
-        int rc;
-        auto* u=y+n; auto* v=u+n/4;
-        if(!f.layout) {
-            const int pitch=(f.w*3+3)&~3;
-            if(pitch!=f.w*3) memset(dest,0,f.size());
-            rc=libyuv::I420ToRGB24(y,f.w,u,f.w/2,v,f.w/2,dest,pitch,f.w,-f.h);
-        } else if(f.layout==1)
-            rc=libyuv::I420ToYUY2(y,f.w,u,f.w/2,v,f.w/2,dest,f.w*2,f.w,f.h);
-        else
-            rc=libyuv::I420ToNV12(y,f.w,u,f.w/2,v,f.w/2,dest,f.w,dest+n,f.w,f.w,f.h);
+        auto used=writer.write(dest,y);
         MemoryBarrier();
-        if(rc || !allowed(*map.bus) || !map.bus->enabled || GetTickCount()-map.bus->tick>expiryMs) black(dest,f);
+        if(!used || !allowed(*map.bus) || !map.bus->enabled || map.bus->tag!=version ||
+           map.bus->privacyEpoch!=epoch || GetTickCount()-tick>expiryMs)return writer.black(dest);
+        return used;
     }
 };
 

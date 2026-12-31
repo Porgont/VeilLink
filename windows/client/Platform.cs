@@ -10,8 +10,8 @@ using Microsoft.Win32;
 
 [assembly:System.Reflection.AssemblyTitle("VeilLink")]
 [assembly:System.Reflection.AssemblyProduct("VeilLink")]
-[assembly:System.Reflection.AssemblyVersion("0.1.1.0")]
-[assembly:System.Reflection.AssemblyFileVersion("0.1.1.0")]
+[assembly:System.Reflection.AssemblyVersion("0.1.2.0")]
+[assembly:System.Reflection.AssemblyFileVersion("0.1.2.0")]
 namespace VeilLink {
     internal static class Platform {
         [DllImport("user32.dll")] internal static extern bool RegisterHotKey(IntPtr h,int id,uint flags,uint key);
@@ -88,6 +88,7 @@ namespace VeilLink {
             }
         }
         internal string Text(string k,string def=""){return values.ContainsKey(k)?values[k]:def;}
+        internal uint CameraFormat {get{return uint.TryParse(Text("cameraFormat"),out uint id)?id:0;}}
         internal int Number(string k,int def,int min,int max) {
             int n;
             if(!int.TryParse(Text(k),out n))return def;

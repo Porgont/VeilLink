@@ -1,4 +1,4 @@
-param([string]$CameraDirectory)
+param([string]$CameraDirectory,[switch]$Pixels)
 . "$PSScriptRoot/../tools/Deps.ps1"
 if(!$CameraDirectory){$CameraDirectory=Join-Path $work 'bin'}
 $CameraDirectory=(Resolve-Path -LiteralPath $CameraDirectory).Path
@@ -14,4 +14,8 @@ foreach($arch in @('x64','Win32')){
     Invoke-Checked $cmake -S "$repo/windows" -B $build
     Invoke-Checked $cmake --build $build --config Release --target CameraFormats
     Invoke-Checked "$work/bin/CameraFormats$suffix.exe" "$CameraDirectory/VeilCamera$suffix.dll"
+    if($Pixels){
+        Invoke-Checked $cmake --build $build --config Release --target CameraPixels --parallel 4
+        Invoke-Checked python -X utf8 "$repo/tests/camera_pixels.py" "$work/bin/CameraPixels$suffix.exe"
+    }
 }

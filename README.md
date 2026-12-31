@@ -2,9 +2,9 @@
 
 把 Android 手机当作 Windows 的摄像头、麦克风，或同时使用两者。适合已有面捕软件、直播时希望隐藏真人画面的用户。VeilLink 只负责传送音视频。
 
-**[下载 0.1.1 预览版](https://github.com/Porgont/VeilLink/releases/tag/v0.1.1)**　·　[中文上手指南](docs/Quickstart.md)　·　[构建和测试](docs/Development.md)
+**[下载 0.1.2 预览版](https://github.com/Porgont/VeilLink/releases/tag/v0.1.2)**　·　[中文上手指南](docs/Quickstart.md)　·　[构建和测试](docs/Development.md)
 
-**Windows 0.1.1** 修复 Unity 选择相机格式时启动失败的问题，补充了自拍面捕画质档。Android 仍用 0.1.0。旧版用户请看 [升级与 VRChat 设置](docs/Quickstart.md#vrchat-自拍面捕)。
+**Windows 0.1.2** 增加了「设置」→「首选格式」，支持 NV12、NV21、NV16、NV61、NV24、NV42、NV11、MJPEG 和更多格式。建议面捕先用「自动」。保留 Unity 采集修复，手机端继续用 Android 0.1.0，无需重新配对。请参阅 [升级与 VRChat 设置](docs/Quickstart.md#vrchat-自拍面捕) 和 [完整格式表](docs/Formats.md)。
 
 <p>
   <img src="docs/images/desktop.png" alt="Windows 白色接收面板，只显示连接状态、解码信息和左右声道电平" height="423">
