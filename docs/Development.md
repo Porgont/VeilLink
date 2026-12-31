@@ -1,0 +1,63 @@
+# 构建和验证
+
+VeilLink 0.1.0 面向 Android 10 及以上版本与 Windows 11 x64。以下命令在 Windows 的 PowerShell 7 中从仓库根目录运行。首次构建需要联网获取带固定校验值的 ZXing 和 libyuv。软件日常运行无需这两处下载源。
+
+## 构建
+
+Windows 端使用 Visual Studio 2022 的「使用 C++ 的桌面开发」组件、x64 / x86 MSVC、Windows SDK、MSBuild Roslyn 编译器和 CMake。测试使用 MSVC 19.44、Windows SDK 10.0.26100 和系统 .NET Framework 4.8 系列。Windows 包无需安装编译工具或 FFmpeg。
+
+Android 端设置 `JAVA_HOME` 指向 JDK 17 或以上版本，`ANDROID_HOME` 指向 Android SDK。安装 `platforms;android-36` 和 `build-tools;36.0.0`。测试使用 JDK 26。APK 最低 API 29，目标 API 36。
+
+```powershell
+./tools/Windows.ps1
+./tools/Android.ps1
+./tools/Package.ps1
+```
+
+默认写入仓库的 `.build/bin` 和 `.build/release`。如需在其他位置构建，提前把环境变量 `VEILLINK_WORK` 设为一个独立的绝对路径。仅改 Windows 界面时，已有原生构建的前提下可用 `./tools/Windows.ps1 -ClientOnly`。
+
+`Android.ps1` 默认生成本机开发密钥。开发版无法覆盖不同签名的安装包。正式签名时，在独立的构建进程中提供 `VEILLINK_KEY_PASSWORD`，使用 `./tools/Android.ps1 -Release -SigningKey <本地密钥路径> -Alias veillink`。私钥与口令不得提交或写入日志。发布更新时保持相同签名并递增 AndroidManifest.xml 内的 versionCode。Windows 预览包未做 Authenticode 签名。
+
+## 自动化验证
+
+先退出正在运行的 VeilLink。测试使用独立的配对数据、回环地址、合成音视频或模拟器。端口 47382 需要空闲。
+
+```powershell
+./tests/BuildHost.ps1
+./tests/UiCheck.ps1
+./tests/Loopback.ps1
+```
+
+- BuildHost 编译隔离的测试接收端并检查 PCM 单双声道、音量和限幅。
+- UiCheck 以隐藏窗口渲染界面并检查配对、紧急锁定和规则的重启持久性，以及撤销配对。测试截图保存在构建目录的 check 下。不要把含配对二维码的图片发布到仓库。
+- Loopback 需要 Python 3，检查 TLS 证书匹配、配对确认、拒绝错误凭据和第二台发送端、声道分离、心跳、异常音频参数以及紧急切断。临时接收端只监听回环地址。
+
+以下两项需要在未注册 VeilLink Camera 的独立测试账户中依次运行。测试会为当前用户临时注册相机并在结束时注销。请不要和其他接收端、相机测试同时运行。
+
+```powershell
+./tests/Registration.ps1
+python tests/camera_smoke.py .build/bin
+```
+
+Registration 使用接收端的注册逻辑并从 x64 和 x86 进程分别激活 DirectShow COM 类。camera_smoke 需要 64 位 Python、PyAV、NumPy，以及支持 DirectShow 和 libx264 的 FFmpeg。它通过合成画面验证 RGB24、YUY2、NV12、旋转留边、指定进程读取、无新帧转黑以及紧急切断后旧会话无法继续输出。
+
+## Android 端到端测试
+
+仅使用全新、可丢弃的 AVD，模拟前后摄像头，禁用宿主麦克风和音频透传，确保 adb 在 PATH 中。测试会修改模拟器的旋转设置、授权相机和录音、建立反向隧道。不要使用含真实数据的设备。先安装刚生成的 APK，确认是首次启动状态。下面的序列号按本地模拟器调整。
+
+```powershell
+adb -s emulator-5554 install .build/bin/VeilLink.apk
+./tests/Loopback.ps1 -Emulator emulator-5554 -WithDirectShow
+```
+
+`-WithDirectShow` 会临时注册并读取虚拟摄像头，需要满足相机测试的前置条件。测试默认使用手动配对、720p、30 fps，可选后置 640 × 480、前置 2× 变焦。自动化脚本对这些模拟器能力和屏幕布局有依赖。另可用 `android_smoke.py --qr` 连接已经运行的测试接收端，此时模拟器后置镜头应显示该次会话生成的临时二维码。
+
+## 0.1.0 的验证范围
+
+| 运行环境 | 实际检查 |
+| --- | --- |
+| Android 10 模拟器 | 手动配对、自动回退单声道、前置与后置、分辨率和变焦记忆。相机与麦克风分别在未授予另一项权限时独立传输。熄屏后取景解码器释放，视频继续传输，亮屏不自动打开取景。 |
+| Android 15 模拟器 | 模拟镜头扫描配对码、48 kHz 双声道路径、横竖屏、静音、取景开关、后台、切断、恢复视频后手动重新开麦。 |
+| Windows 11 x64 | 32 / 64 位相机注册及 COM 激活，FFmpeg 实际读取模拟器发来的测试图，打开和关闭取景后持续有图。仅音频和停止时黑屏。合成左右声道使用不同电平验证。 |
+
+尚未覆盖实体手机的超广角、物理立体声分离度、厂商省电策略、实际 USB 共享与无线网络、VB-CABLE 驱动到具体应用的声音输出，以及具体面捕软件的兼容性。模拟器和合成视频的结果不能用于承诺真机延迟、帧率或续航。
