@@ -65,6 +65,7 @@ namespace VeilLink {
         readonly SemaphoreSlim slots=new SemaphoreSlim(4);
         volatile bool done;
         TcpClient active;
+        object webOwner;
         internal volatile string Peer="";
         internal volatile bool Locked;
         internal volatile bool Online;
@@ -112,7 +113,7 @@ namespace VeilLink {
             bool canPair=false;
             lock(gate) {
                 var now=EnvironmentTick.Now;
-                if(PairingPage && !done && !Locked && active==null && PendingCode=="" && now-lastPairAttempt>=2000) {
+                if(PairingPage && !done && !Locked && active==null && webOwner==null && PendingCode=="" && now-lastPairAttempt>=2000) {
                     lastPairAttempt=now; decision.Reset(); approved=false;
                     PendingAddress=ip; PendingCode=code; canPair=true;
                 }
@@ -128,7 +129,7 @@ namespace VeilLink {
                 }
                 bool accepted=false;
                 lock(gate) {
-                    accepted=answered && approved && !done && !Locked && PairingPage && active==null && PendingCode==code;
+                    accepted=answered && approved && !done && !Locked && PairingPage && active==null && webOwner==null && PendingCode==code;
                 }
                 tls.WriteByte(accepted?(byte)0xB1:(byte)0xB2);
                 if(accepted) tls.Write(pairing.Token,0,pairing.Token.Length);
@@ -161,7 +162,7 @@ namespace VeilLink {
                     var lanes=hello[hello.Length-1];
                     if(!pairing.Matches(hello) || lanes<1 || lanes>3) {tls.WriteByte(0xA0);return;}
                     lock(gate) {
-                        if(!done && !Locked && active==null) {
+                        if(!done && !Locked && active==null && webOwner==null) {
                             owns=true; active=c; Peer=ip; Error=""; RoundTrip=-1;
                             media.NewSession();
                         }
@@ -200,10 +201,32 @@ namespace VeilLink {
                 c.Close();
             }
         }
+        // Browser sessions cannot take over the Android TLS session or survive
+        // a privacy cut. The desktop creates the owner object, never page data.
+        internal bool BeginWeb(object owner) {
+            lock(gate) {
+                if(owner==null || active!=null || webOwner!=null || Locked || done || PairingPage)return false;
+                media.NewSession();webOwner=owner;Peer="网页接收  ·  WebRTC";Error="";RoundTrip=-1;
+                return true;
+            }
+        }
+        internal void EndWeb(object owner) {
+            lock(gate) {
+                if(webOwner==null || owner!=webOwner)return;
+                webOwner=null;Peer="";RoundTrip=-1;media.Disconnect();
+            }
+        }
+        internal bool WebData(object owner,Action<Media> apply) {
+            lock(gate) {
+                if(owner==null || owner!=webOwner || Locked || done)return false;
+                apply(media);
+                return true;
+            }
+        }
         internal void Lock() {
             TcpClient c;
             lock(gate) {
-                Locked=true; c=active; active=null; Peer=""; Error=""; EndPairing();
+                Locked=true; c=active; active=null; webOwner=null; Peer=""; Error=""; EndPairing();
                 media.Cut();
             }
             if(c!=null)c.Close();

@@ -33,18 +33,28 @@ namespace VeilLink {
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int vl_route(uint mode);
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern void vl_reset_decoder();
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern void vl_stop();
+        [DllImport(Dll,CallingConvention=CallingConvention.Cdecl)] internal static extern int vl_web_frame(
+            IntPtr data,int size,int format,int width,int height,int rate,int degrees,int generation);
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int vl_video(
             byte[] bytes,int length,long us,int w,int h,int fps,int flags,int generation);
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int vl_qr(
             [MarshalAs(UnmanagedType.LPStr)] string text, byte[] bits,int capacity);
         [DllImport(Dll, CharSet=CharSet.Unicode, ExactSpelling=true,CallingConvention=CallingConvention.Cdecl)]
+        internal static extern int vl_system_mic_start();
+        [DllImport("VeilCore.dll",CallingConvention=CallingConvention.Cdecl)]
+        internal static extern void vl_system_mic_stop();
+        [DllImport("VeilCore.dll",CharSet=CharSet.Unicode,CallingConvention=CallingConvention.Cdecl)]
         static extern int vl_cables(StringBuilder names,int size);
         [DllImport(Dll, CharSet=CharSet.Unicode, ExactSpelling=true,CallingConvention=CallingConvention.Cdecl)]
         internal static extern int vl_audio_open(string endpoint,int rate);
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern void vl_audio_close();
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int vl_audio_write(short[] pcm,int samples);
+        internal const string DirectId="veillink:microphone";
+        internal const string SystemMicId="veillink:system-microphone";
         internal static Dictionary<string,string> Cables() {
             var options=new Dictionary<string,string>();
+            if(Platform.Installed(false,true) && Platform.Installed(true,true))
+                options[DirectId]="VeilLink Microphone · DirectShow";
             var b=new StringBuilder(32768);
             if(vl_cables(b,b.Capacity)!=0) return options;
             foreach(var line in b.ToString().Split('\n')) {

@@ -1,0 +1,6 @@
+#pragma once
+namespace veilmic {
+constexpr GUID control={0x9d4e399b,0x476c,0x457e,{0xa4,0x2d,0x03,0xee,0x52,0xd2,0xf0,0xf2}};
+enum : unsigned { send=1, reset=2 };
+constexpr unsigned maxFrames=4800;
+}

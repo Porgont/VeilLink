@@ -3,3 +3,4 @@
 *.ps1 text eol=crlf
 *.png binary
 *.ico binary
+web/vendor/** -text whitespace=cr-at-eol,-blank-at-eol,-space-before-tab,-trailing-space

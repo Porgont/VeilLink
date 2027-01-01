@@ -1,4 +1,8 @@
+#ifdef VEILLINK_MIC
+#include "../mic/format.h"
+#else
 #include "formats.h"
+#endif
 #include <wrl/client.h>
 #include <ks.h>
 #include <ksmedia.h>
@@ -12,8 +16,13 @@
 using Microsoft::WRL::ComPtr;
 using namespace veil;
 namespace {
+#ifdef VEILLINK_MIC
+const GUID classId=veilmic::filterId;
+constexpr wchar_t title[]=L"VeilLink Microphone";
+#else
 const GUID classId={0xb354ceb9,0xe8a3,0x4266,{0xac,0xfd,0x5a,0x57,0x2f,0xbc,0x7f,0x64}};
 constexpr wchar_t title[]=L"VeilLink Camera";
+#endif
 HMODULE module=nullptr;
 #define CHECK(op) do {HRESULT rc_=(op); if(FAILED(rc_)) return rc_;} while(0)
 #define REFS \
@@ -56,11 +65,21 @@ public:
 
 class Capture final : public IPin, public IAMStreamConfig, public IKsPropertySet, public IQualityControl {
     IBaseFilter* owner;
+#ifdef VEILLINK_MIC
+    veilmic::Reader source;
+#else
     FrameReader source;
+#endif
     Format mode;
     std::vector<Format> capabilities;
     const std::vector<Format>& modes(){
-        if(capabilities.empty())capabilities=source.selfie()?selfieModes(mode):available(mode);
+        if(capabilities.empty()){
+#ifdef VEILLINK_MIC
+            capabilities={mode};
+#else
+            capabilities=source.selfie()?selfieModes(mode):available(mode);
+#endif
+        }
         return capabilities;
     }
     ComPtr<IPin> downstream;
@@ -88,7 +107,9 @@ class Capture final : public IPin, public IAMStreamConfig, public IKsPropertySet
         if(SUCCEEDED(hr)) hr=connection.copy(*mt);
         CameraLog::emit("negotiate",hr,&requested);
         if(FAILED(hr)) { peer->Disconnect(); alloc.Reset(); return hr; }
+#ifndef VEILLINK_MIC
         if(source.selfie())requested.compact=true;
+#endif
         mode=requested; capabilities.clear(); downstream=peer; input=sink;
         return S_OK;
     }
@@ -113,11 +134,17 @@ class Capture final : public IPin, public IAMStreamConfig, public IKsPropertySet
         REFERENCE_TIME previous=-1;
         bool announced=false;
         try {
+#ifdef VEILLINK_MIC
+            started.set_value(S_OK);
+            announced=true;
+            while(WaitForSingleObject(quit,0)==WAIT_TIMEOUT) {
+#else
             PixelWriter writer(mode);
             CameraLog::emit("writer",writer.ready()?S_OK:E_FAIL,&mode);
             started.set_value(writer.ready()?S_OK:VFW_E_TYPE_NOT_ACCEPTED);
             announced=true;
             while(writer.ready() && WaitForSingleObject(quit,0)==WAIT_TIMEOUT) {
+#endif
                 if(!playing) {
                     WaitForSingleObject(quit,10); next=steady_clock::now(); continue;
                 }
@@ -132,11 +159,19 @@ class Capture final : public IPin, public IAMStreamConfig, public IKsPropertySet
                 if(FAILED(alloc->GetBuffer(&sample,nullptr,nullptr,0))) break;
                 BYTE* buf=nullptr;
                 if(FAILED(sample->GetPointer(&buf)) || sample->GetSize()<(LONG)mode.size()) break;
+#ifdef VEILLINK_MIC
+                source.read(reinterpret_cast<veilmic::Frame*>(buf));
+                DWORD used=mode.size();
+#else
                 DWORD used=source.draw(buf,mode,writer,previous<0);
+#endif
                 if(!used || FAILED(sample->SetActualDataLength(LONG(used))))break;
                 REFERENCE_TIME t=0;
                 if(clock && SUCCEEDED(clock->GetTime(&t))) t-=base;
                 else t=duration_cast<nanoseconds>(now-start).count()/100;
+#ifdef VEILLINK_MIC
+                if(previous>=0 && t<previous+mode.interval*3)t=previous+mode.interval;
+#endif
                 t=std::max<REFERENCE_TIME>(t,previous+1);
                 REFERENCE_TIME end=t+mode.interval;
                 sample->SetTime(&t,&end);
@@ -158,7 +193,11 @@ class Capture final : public IPin, public IAMStreamConfig, public IKsPropertySet
         if(SUCCEEDED(com))CoUninitialize();
     }
 public:
+#ifdef VEILLINK_MIC
+    explicit Capture(IBaseFilter* filter):owner(filter){}
+#else
     explicit Capture(IBaseFilter* filter):owner(filter),mode(source.preferred()) {CameraLog::emit("created",S_OK,&mode,source.selfie());}
+#endif
     ~Capture(){ stop(); if(quit) CloseHandle(quit); }
     HRESULT play(IReferenceClock* clock,REFERENCE_TIME base) {
         CameraLog::emit("run",S_OK,&mode,alloc?1:0);
@@ -212,6 +251,12 @@ public:
         if(!peer) return E_POINTER;
         if(downstream) return VFW_E_ALREADY_CONNECTED;
         if(proposed && proposed->pbFormat) return offer(peer,proposed);
+#ifdef VEILLINK_MIC
+        if(proposed && ((proposed->majortype!=GUID_NULL && proposed->majortype!=MEDIATYPE_Audio) ||
+           (proposed->subtype!=GUID_NULL && proposed->subtype!=MEDIASUBTYPE_PCM) ||
+           (proposed->formattype!=GUID_NULL && proposed->formattype!=FORMAT_WaveFormatEx)))return VFW_E_TYPE_NOT_ACCEPTED;
+        Type mt;CHECK(mode.make(&mt));return offer(peer,&mt);
+#else
         if(proposed && proposed->majortype!=GUID_NULL && proposed->majortype!=MEDIATYPE_Video)
             return VFW_E_TYPE_NOT_ACCEPTED;
         const PixelSpec* requested=nullptr;
@@ -232,6 +277,7 @@ public:
             if(SUCCEEDED(offer(peer,&mt))) return S_OK;
         }
         return VFW_E_NO_ACCEPTABLE_TYPES;
+#endif
     }
     STDMETHODIMP ReceiveConnection(IPin*,const AM_MEDIA_TYPE*) override {return VFW_E_INVALID_DIRECTION;}
     STDMETHODIMP Disconnect() override {
@@ -264,7 +310,7 @@ public:
     STDMETHODIMP QueryAccept(const AM_MEDIA_TYPE* mt) override {Format f;return f.parse(mt)?S_OK:S_FALSE;}
     STDMETHODIMP EnumMediaTypes(IEnumMediaTypes** e) override {
         if(!e)return E_POINTER;
-        *e=new(std::nothrow) MediaEnum(modes());
+        *e=new(std::nothrow) MediaEnum<Format>(modes());
         return *e?S_OK:E_OUTOFMEMORY;
     }
     STDMETHODIMP QueryInternalConnections(IPin**,ULONG*) override {return E_NOTIMPL;}
@@ -281,13 +327,25 @@ public:
             return VFW_E_INVALIDMEDIATYPE;
         }
         CameraLog::emit("set format",S_OK,mt?&f:nullptr);
+#ifndef VEILLINK_MIC
         if(source.selfie())f.compact=true;
-        mode=mt?f:source.preferred();capabilities.clear();return S_OK;
+#endif
+#ifdef VEILLINK_MIC
+        mode=f;
+#else
+        mode=mt?f:source.preferred();
+#endif
+        capabilities.clear();return S_OK;
     }
     STDMETHODIMP GetFormat(AM_MEDIA_TYPE** mt) override {CameraLog::emit("get format",S_OK,&mode);return mode.allocate(mt);}
     STDMETHODIMP GetNumberOfCapabilities(int* n,int* size) override {
         if(!n || !size)return E_POINTER;
-        *n=(int)modes().size();*size=sizeof(VIDEO_STREAM_CONFIG_CAPS);
+        *n=(int)modes().size();
+#ifdef VEILLINK_MIC
+        *size=sizeof(AUDIO_STREAM_CONFIG_CAPS);
+#else
+        *size=sizeof(VIDEO_STREAM_CONFIG_CAPS);
+#endif
         CameraLog::emit("capabilities",S_OK,&mode,*n);return S_OK;
     }
     STDMETHODIMP GetStreamCaps(int index,AM_MEDIA_TYPE** mt,BYTE* caps) override {
@@ -295,6 +353,14 @@ public:
         const auto& list=modes();
         if(index<0 || index>=(int)list.size())return S_FALSE;
         auto f=list[index];
+#ifdef VEILLINK_MIC
+        auto& c=*(AUDIO_STREAM_CONFIG_CAPS*)caps;
+        c={};c.guid=FORMAT_WaveFormatEx;
+        c.MinimumChannels=c.MaximumChannels=2;
+        c.MinimumBitsPerSample=c.MaximumBitsPerSample=16;
+        c.MinimumSampleFrequency=c.MaximumSampleFrequency=veilmic::rate;
+        c.ChannelsGranularity=c.BitsPerSampleGranularity=c.SampleFrequencyGranularity=1;
+#else
         auto& c=*(VIDEO_STREAM_CONFIG_CAPS*)caps;
         if(f.compact && source.selfie()){
             f.describe(c);
@@ -308,6 +374,7 @@ public:
         c.MaxFrameInterval=10000000;
         c.MinBitsPerSecond=f.pixel->compressed()?0:(LONG)(f.size()*8);
         c.MaxBitsPerSecond=(LONG)std::min<LONGLONG>(LONG_MAX,f.size()*80000000LL/c.MinFrameInterval);
+#endif
         return f.allocate(mt);
     }
     STDMETHODIMP Set(REFGUID,DWORD,LPVOID,DWORD,LPVOID,DWORD) override {return E_NOTIMPL;}
@@ -411,7 +478,11 @@ public:
 std::wstring keyFor(bool category) {
     wchar_t id[48]{};StringFromGUID2(classId,id,48);
     std::wstring path=L"Software\\Classes\\CLSID\\";
+#ifdef VEILLINK_MIC
+    if(category) path+=L"{33D9A762-90C8-11D0-BD43-00A0C911CE86}\\Instance\\";
+#else
     if(category) path+=L"{860BB310-5D01-11D0-BD3B-00A0C911CE86}\\Instance\\";
+#endif
     return path+id;
 }
 // Serialize the capture pin using the Windows Filter Mapper. RegisterFilter
@@ -424,9 +495,13 @@ struct __declspec(uuid("97F7C4D4-547B-4A5F-8332-536430AD2E4D")) FilterData : IUn
 HRESULT pinMetadata(BYTE** data,ULONG* size){
     ComPtr<FilterData> writer;
     CHECK(CoCreateInstance(CLSID_FilterMapper2,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&writer)));
+#ifdef VEILLINK_MIC
+    REGPINTYPES type{&MEDIATYPE_Audio,&MEDIASUBTYPE_PCM};
+#else
     // Match the specific NV12 output registration used by OBS. The live
     // pin still exposes PIN_CATEGORY_CAPTURE through IKsPropertySet.
     REGPINTYPES type{&MEDIATYPE_Video,&MEDIASUBTYPE_NV12};
+#endif
     REGFILTERPINS2 pin{};
     pin.dwFlags=REG_PINFLAG_B_OUTPUT;
     pin.nMediaTypes=1;
@@ -464,6 +539,7 @@ extern "C" BOOL WINAPI DllMain(HINSTANCE h,DWORD why,LPVOID){
     if(why==DLL_PROCESS_ATTACH) module=h;
     return TRUE;
 }
+#ifndef VEILLINK_MIC
 // The receiver lists the exact same subtypes as its matching camera component.
 // This metadata query does not construct a filter or access a video buffer.
 extern "C" __declspec(dllexport) const char* __cdecl vl_camera_format(unsigned index,DWORD* code){
@@ -472,6 +548,7 @@ extern "C" __declspec(dllexport) const char* __cdecl vl_camera_format(unsigned i
     *code=p.installed()?p.id.Data1:0;
     return p.name;
 }
+#endif
 STDAPI DllGetClassObject(REFCLSID id,REFIID iid,void** pp) {
     if(!pp)return E_POINTER;
     *pp=nullptr;

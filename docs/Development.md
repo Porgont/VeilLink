@@ -1,10 +1,10 @@
 # 构建和验证
 
-VeilLink Windows 0.1.7 和 Android 0.1.0 面向 Android 10 及以上版本与 Windows 11 x64。以下命令在 Windows 的 PowerShell 7 中从仓库根目录运行。首次构建需要联网获取带固定校验值的 ZXing、libyuv 和 WiX。日常运行无需这些下载源。
+VeilLink Windows 0.2.0 和 Android 0.1.0 面向 Android 10 及以上版本与 Windows 11 x64。以下命令在 Windows 的 PowerShell 7 中从仓库根目录运行。首次构建需要联网获取带固定校验值的 ZXing、libyuv、WiX、WebView2 SDK 及 USB/IP 相关依赖。日常运行无需这些下载源。
 
 ## 构建
 
-Windows 端使用 Visual Studio 2022 的「使用 C++ 的桌面开发」组件、x64 / x86 MSVC、Windows SDK、MSBuild Roslyn 编译器和 CMake。测试使用 MSVC 19.44、Windows SDK 10.0.26100 和系统 .NET Framework 4.8 系列。生成 Windows 安装包还需要 .NET SDK 8，构建脚本会下载并校验 WiX 5.0.2。编译和打包都不会自动安装系统相机。使用发布包无需编译工具或 FFmpeg。
+Windows 端使用 Visual Studio 2022 的「使用 C++ 的桌面开发」组件、x64 / x86 MSVC、Windows SDK、MSBuild Roslyn 编译器和 CMake。测试使用 MSVC 19.44、Windows SDK 10.0.26100 和系统 .NET Framework 4.8 系列。完整构建另需 Rust 1.88 或更高版本（x86_64-pc-windows-msvc）及 .NET SDK 8，构建脚本会下载并校验 WiX 5.0.2。编译和打包都不会自动安装系统相机。使用发布包无需编译工具或 FFmpeg。
 
 Android 端设置 `JAVA_HOME` 指向 JDK 17 或以上版本，`ANDROID_HOME` 指向 Android SDK。安装 `platforms;android-36` 和 `build-tools;36.0.0`。测试使用 JDK 26。APK 最低 API 29，目标 API 36。
 
@@ -18,13 +18,37 @@ Android 端设置 `JAVA_HOME` 指向 JDK 17 或以上版本，`ANDROID_HOME` 指
 
 `Android.ps1` 默认生成本机开发密钥。开发版无法覆盖不同签名的安装包。正式签名时，在独立的构建进程中提供 `VEILLINK_KEY_PASSWORD`，使用 `./tools/Android.ps1 -Release -SigningKey <本地密钥路径> -Alias veillink`。私钥与口令不得提交或写入日志。发布更新时保持相同签名并递增 AndroidManifest.xml 内的 versionCode。Windows 预览包未做 Authenticode 签名。
 
+## 网页和 Windows 接收
+
+`web/` 可以直接部署到 HTTPS 站点的子目录下。本机开发可用 `python -m http.server 8080 --bind 127.0.0.1 --directory web` 启动，在两个浏览器上下文分别测试。手机访问需要有效 HTTPS。构建时 `tools/WebReceiver.ps1` 将同一套静态资源和 WebView2 绑定复制到 Windows 包中，客户端无需架设本地网页服务器。
+
+邀请和回执先协商数据通道，包含单次标识和连接参数。邀请使用网址片段，加载后移除。只传递本地 UDP 主机候选地址或 mDNS 名称，不配置 STUN 或 TURN 服务器。浏览器不公开发送端地址时仍可向邀请端发起连接。点击「开始发送」才请求媒体并通过数据通道协商视频和音频。核对码来自两端的 DTLS 指纹，请在自己的设备间比对。扫码需要单独的镜头授权。
+
+Windows 客户端只允许包内接收页使用共享缓冲区。视频按最新帧读取，优先传递 I420 或 NV12，必要时使用受限尺寸的 RGBA 回退。AudioWorklet 每 10 毫秒提供一块 48 kHz PCM。相机和麦克风共用原生应用的输出逻辑。网页发送者和安卓应用互斥，断开清除缓冲，锁定后拒绝新媒体。Windows 客户端内置接收页没有预览、监听或发送入口。
+
+### 网页测试
+
+使用 Node.js 和 Playwright。在独立目录安装 Playwright 后将 NODE_PATH 设为其 node_modules，按需安装浏览器。测试使用模拟输入和本地 HTTP 回环。WebBridge 需要 Windows 11 x64、WebView2 运行时、Edge 和已构建的 Windows 组件，不会注册系统设备。
+
+```powershell
+node tests/WebCheck.cjs edge edge all
+node tests/WebCheck.cjs edge firefox all
+node tests/WebCheck.cjs firefox edge all
+node tests/WebCheck.cjs webkit webkit layout
+./tests/WebBridge.ps1
+```
+
+WebCheck 参数为接收端、发送端、测试范围。可设置 VEILLINK_WEB_CHECK 保存截图，其中的配对信息请勿发布。测试地址由 VEILLINK_WEB_URL 指定，结尾带斜线。VEILLINK_TEST_NO_PERMISSION=1 和 data 模式可验证无设备权限配对。VEILLINK_TEST_LAN=1 使用首个私网 IPv4。VEILLINK_TEST_MASK_ADDRESS=1 模拟隐藏发送端地址。WebBridge 支持 VEILLINK_TEST_WIDTH、VEILLINK_TEST_FPS 和 VEILLINK_TEST_HOLD（最小化持续毫秒数）。
+
+在独立 Android 15 模拟器测试时，设置 VEILLINK_TEST_EMULATOR 为该实例的 emulator-编号，使用 VEILLINK_WEB_PORT 指定本地测试端口，通过 adb reverse 映射后运行 `node tests/WebCheck.cjs edge android all` 或 WebBridge。测试会控制该模拟器的 Chrome，请使用空白测试实例。Windows 上的 WebKit 布局检查不等于 iPhone 实机媒体测试。
+
 ## 自动化验证
 
 在 Windows 构建完成后，可单独执行 `./tests/CameraFormats.ps1`。它直接加载 32 位和 64 位相机 DLL，测试格式协商。不会注册设备、启动采集图或读取像素。也可传入 `-CameraDirectory` 验证解压后的发布包。
 
 使用 `./tests/CameraFormats.ps1 -Pixels` 追加 32 位和 64 位的合成画面测试，需要 Python 3.8+ 和 PATH 中的 FFmpeg。测试直接编译相机源文件，使用独立共享内存和 DirectShow 测试接收引脚，检查图像、帧长、时间戳、过期、黑屏、按进程限制和恢复。具体覆盖见 [格式表](Formats.md)。
 
-Windows 0.1.7 的合成画面测试还会检查 VRChat 的三个简化 DirectShow 格式。64 位构建提供 ObsOutputTest，用独立的测试通道验证 20 帧和 30 帧的 NV12 输出、画面方向、色度、重复启动、程序限制、过期处理、停止清屏和快速重连。它不占用系统的 OBS 虚拟相机，也无需安装 OBS Studio。
+Windows 0.2.0 的合成画面测试还会检查 VRChat 的三个简化 DirectShow 格式。64 位构建提供 ObsOutputTest，用独立的测试通道验证 20 帧和 30 帧的 NV12 输出、画面方向、色度、重复启动、程序限制、过期处理、停止清屏和快速重连。它不占用系统的 OBS 虚拟相机，也无需安装 OBS Studio。
 
 ```powershell
 $buildRoot = if ($env:VEILLINK_WORK) { $env:VEILLINK_WORK } else { '.build' }
@@ -36,7 +60,7 @@ cmake --build "$buildRoot/native-x64" --config Release --target ObsOutputTest
 
 `windows/system` 使用 [MFCreateVirtualCamera](https://learn.microsoft.com/en-us/windows/win32/api/mfvirtualcamera/nf-mfvirtualcamera-mfcreatevirtualcamera) 在当前用户会话创建临时设备。安装包将 VeilLinkSource.dll 注册到本机，Windows [Camera Frame Server](https://learn.microsoft.com/en-us/windows-hardware/drivers/stream/frame-server-custom-media-source) 通过本地管道向接收端按需取帧。每次开启使用新的通道标识，只处理视频。系统相机使用独立的共享内存版本标记，普通 DirectShow 组件和 OBS 兼容工具不会读取这种帧。切换模式会改变传输代次，旧会话无法继续。启动时或输出期间检测到指定程序限制都会停止共享。用户会话内其他有权限的应用也能打开这个设备。
 
-0.1.7 接收端沿用 0.1.5 的系统组件和管道协议。画面过期（250 毫秒）或解码器重置时，发布端只发黑帧，设备持续运行。重置解码器会清掉无效帧，保留同一连接中仍有效的关键帧。手机断开、停传、重连时会清除旧帧并重置解码器，系统相机保留原通道和输出规格。仅当有新视频时恢复画面。手动停止、锁定或改变读取范围会终止共享。普通相机和 OBS 的超时策略保持不变。
+0.2.0 接收端沿用 0.1.5 的系统组件和管道协议。画面过期（250 毫秒）或解码器重置时，发布端只发黑帧，设备持续运行。重置解码器会清掉无效帧，保留同一连接中仍有效的关键帧。手机断开、停传、重连时会清除旧帧并重置解码器，系统相机保留原通道和输出规格。仅当有新视频时恢复画面。手动停止、锁定或改变读取范围会终止共享。普通相机和 OBS 的超时策略保持不变。
 
 构建后可先运行进程内测试。它通过未注册的 DLL 和 Media Foundation Source Reader 检查 NV12、YUY2、0.1.4 默认尺寸兼容性、720p / 60、1080p / 120、4K / 60、竖屏、非整齐宽度、无效尺寸、帧间隔、横竖屏留边、无输入、限制、锁定、黑帧、同一读取器跨多次断流恢复、长时间黑屏、时钟回绕和释放。计时包含读回合成像素的开销。它不会创建 Windows 设备。
 
@@ -68,7 +92,7 @@ UiCheck 在独立的测试组件中检查设置、NV12 首选项的保存和重�
 ```
 
 - BuildHost 编译隔离的测试接收端并检查 PCM 单双声道、音量和限幅。
-- UiCheck 以隐藏窗口渲染界面并检查配对、紧急锁定和规则的重启持久性，以及撤销配对。通过隔离的合成输入测试主窗口模式说明、模式互斥、档位记忆、跟随手机、切换不弹窗、系统相机启停、程序限制、断开后黑屏、未配对与纯音频输入、TLS 回环重连和紧急切断，跳过创建真实设备。测试截图保存在构建目录的 check 下。不要把含配对二维码的图片发布到仓库。
+- UiCheck 以隐藏窗口渲染界面并检查配对、紧急锁定和规则的重启持久性，以及撤销配对。通过隔离的合成输入测试主窗口模式说明、模式互斥、档位记忆、跟随输入、首页和设置同窗切换、保持传输、放弃修改、系统相机启停、程序限制、断开后黑屏、未配对与纯音频输入、TLS 回环重连和紧急切断，跳过创建真实设备。测试截图保存在构建目录的 check 下。不要把含配对二维码的图片发布到仓库。
 - Loopback 需要 Python 3，检查 TLS 证书匹配、配对确认、拒绝错误凭据和第二台发送端、声道分离、心跳、异常音频参数以及紧急切断。临时接收端只监听回环地址。
 
 以下两项需要在未注册 VeilLink Camera 的独立测试账户中依次运行。测试会为当前用户临时注册相机并在结束时注销。请不要和其他接收端、相机测试同时运行。
@@ -106,3 +130,23 @@ Unity 2022.3.22f1 的独立 WebCamTexture 测试中，应用会先调用 GetForm
 | Windows 11 x64 | 32 / 64 位相机注册及 COM 激活，FFmpeg 实际读取模拟器发来的测试图，打开和关闭取景后持续有图。仅音频和停止时黑屏。合成左右声道使用不同电平验证。 |
 
 尚未覆盖实体手机的超广角、物理立体声分离度、厂商省电策略、实际 USB 共享与无线网络、VB-CABLE 驱动到具体应用的声音输出，以及具体面捕软件的兼容性。模拟器和合成视频的结果不能用于承诺真机延迟、帧率或续航。
+
+## 0.1.8 无线麦克风
+
+Windows 常规构建包含 VeilMic.dll 和 VeilMic32.dll。两者是按用户注册的 DirectShow 音频源，按 10 ms 分块读取当前会话共享内存。每个消费者拥有独立游标。静音、切换和断开时清空缓冲区，最后一次写入超过 150 ms 后只输出零。用户会话中其他进程也可访问，不提供应用级声音隔离。
+
+在 native-x64 和 native-Win32 构建目录分别运行 `cmake --build . --config Release --target MicrophoneTest`，再运行 bin 目录中的 MicrophoneTest.exe 和 MicrophoneTest32.exe。测试使用进程专用映射和合成 PCM。tests/UiCheck.ps1 另用回环 TLS 连接检查真实接收线程、单声道复制、静音与断开。
+
+### Windows 11 x64 系统麦克风（USB/IP）
+
+正式打包使用公开的 usbip-win2 0.9.8.1 已签名安装器、BSD 许可证与 usbip-audio 的 MIT 代码。运行 `tools/UsbMicrophone.ps1 -Test` 构建 Rust 组件并对真实本地 USB/IP 数据包验证左右声道、静音、断流超时和重连。需要 Rust 1.88 或更新版本及 Visual Studio C++。`tools/Windows.ps1` 的完整构建会调用此脚本。手机仍使用已有 TLS 局域网传输，USB/IP 只监听电脑本机回环地址。
+
+在测试机装好随包 USB/IP 驱动后，可运行 `SystemMicrophoneTest.exe` 检查 Windows 录音设备枚举、实际双声道采集和停传静音。该测试只送入合成 PCM。
+
+### 自研 WaveRT 驱动实验
+
+使用 Visual Studio 2022、SDK 10.0.26100.0 与 Microsoft.Windows.WDK.x64 10.0.26100.6584。解压 NuGet 包的 `c` 目录，保留 Inf2Cat.exe 同目录的 DLL 和 XML。运行 `./tools/Microphone.ps1 -Wdk <包内 c 目录>`。构建会运行 InfVerif 和 Inf2Cat，并生成 `VeilMic-submission.cab`。
+
+系统驱动通过 PortCls WaveRT 暴露 48 kHz 双声道录音端点。VeilLink 向 Root\VeilLinkMic 的 Wave 接口发送 PCM。输出默认关闭，手动选中系统麦克风输出后才发送音频。断线或静音会重置输入缓冲区。
+
+这个实验驱动未送签，未包含在正式构建或发布包中。安装器与驱动源码仅作为实验保留。当前发布包使用上面的 USB/IP 方案。

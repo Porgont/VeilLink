@@ -7,12 +7,12 @@ using static VeilLink.PaintKit;
 namespace VeilLink {
     // Keep the choice, use case and sharing scope together, even when an
     // error, lock or installation message occupies the status area.
-    internal sealed class CameraModeButton : ActionButton {
+    internal sealed class OutputModeButton : ActionButton {
         readonly float scale;
         readonly string useCase,access;
         internal readonly string Device;
         bool? selected;
-        internal CameraModeButton(float scale,string title,string useCase,string access,string device,Action choose)
+        internal OutputModeButton(float scale,string title,string useCase,string access,string device,Action choose)
             :base(title,scale,Soft,Ink,choose){
             this.scale=scale;this.useCase=useCase;this.access=access;Device=device;
             BackColor=PaintKit.Panel;
@@ -55,7 +55,7 @@ namespace VeilLink {
             new Size(480,640),new Size(720,1280),new Size(1080,1920),new Size(1440,2560),new Size(2160,3840)
         };
         static readonly int[] outputRates={0,15,20,24,25,30,48,50,60,90,120};
-        CameraModeButton cameraModeButton,systemModeButton;
+        OutputModeButton cameraModeButton,systemModeButton;
         ActionButton normalSettings,cameraAction;
         ComboBox outputSize,outputRate;
         WindowsCamera.Component component;
@@ -75,17 +75,17 @@ namespace VeilLink {
                 throw new InvalidOperationException("无法设置相机模式。");
         }
         void BuildCameraControls(){
-            cameraModeButton=new CameraModeButton(sc,"普通模式","常规面捕、视频通话","可只让指定程序读取画面",
-                "VeilLink Camera",()=>ChooseCamera(false)){Bounds=R(44,242,203,76)};
-            systemModeButton=new CameraModeButton(sc,"系统相机","VRChat 自拍面捕","其他程序也能读取画面",
-                "VeilLink (Windows 虚拟摄像头)",()=>ChooseCamera(true)){Bounds=R(257,242,203,76)};
+            cameraModeButton=new OutputModeButton(sc,"普通模式","常规面捕或视频通话时选用","可只让指定程序读取画面",
+                "VeilLink Camera",()=>ChooseCamera(false)){Bounds=R(44,240,203,78)};
+            systemModeButton=new OutputModeButton(sc,"系统相机","玩 VRChat 建议用系统相机","其他程序也能读取画面",
+                "VeilLink (Windows 虚拟摄像头)",()=>ChooseCamera(true)){Bounds=R(257,240,203,78)};
             Controls.Add(cameraModeButton);Controls.Add(systemModeButton);
-            normalSettings=ButtonAt("相机设置",44,374,126,37,Teal,Mint,CameraClick,true);
-            cameraAction=ButtonAt("",333,373,127,38,Mint,Deep,CameraAction,true);
-            outputSize=Choice(44,375,161);
+            normalSettings=ButtonAt("相机设置",44,386,126,40,Teal,Mint,CameraClick,true);
+            cameraAction=ButtonAt("",333,386,127,40,Mint,Deep,CameraAction,true);
+            outputSize=Choice(44,389,161);
             outputSize.AccessibleName="系统相机分辨率";
             outputSize.MaxDropDownItems=10;
-            outputRate=Choice(215,375,108);
+            outputRate=Choice(215,389,108);
             outputRate.AccessibleName="系统相机帧率";
             outputRate.MaxDropDownItems=12;
             string size=prefs.Text("systemSize",component==WindowsCamera.Component.Current?"0x0":"640x480");
@@ -94,7 +94,7 @@ namespace VeilLink {
                 var s=outputSizes[i];
                 string key=s.Width+"x"+s.Height;
                 if(key==size)index=i;
-                outputSize.Items.Add(s.IsEmpty?"跟随手机":s.Width+" × "+s.Height);
+                outputSize.Items.Add(s.IsEmpty?"跟随输入":s.Width+" × "+s.Height);
             }
             outputSize.SelectedIndex=index;
             RebuildRates(prefs.Number("systemFps",component==WindowsCamera.Component.Current?0:30,0,120));
@@ -134,7 +134,7 @@ namespace VeilLink {
                 outputRate.Items.Clear();
                 foreach(int f in outputRates){
                     if(f>max)break;
-                    outputRate.Items.Add(f==0?"跟随手机":f+" fps");
+                    outputRate.Items.Add(f==0?"跟随输入":f+" fps");
                 }
                 int index=Array.IndexOf(outputRates,Math.Min(max,desired));
                 outputRate.SelectedIndex=index>=0?index:Array.IndexOf(outputRates,30);
@@ -262,50 +262,50 @@ namespace VeilLink {
                 "首次安装需要管理员确认，安装完成后请手动开启。";
             switch(windowsCamera.Current){
                 case WindowsCamera.Status.Error:return "错误 0x"+windowsCamera.Error.ToString("X8")+"，请检查相机权限或更换档位。";
-                case WindowsCamera.Status.Waiting:return "正在等待手机视频。要取消自动恢复，请停止系统相机。";
+                case WindowsCamera.Status.Waiting:return "正在等待视频。要取消自动恢复，请停止系统相机。";
                 case WindowsCamera.Status.Cut:return "共享已停止，请手动开启系统相机。";
                 case WindowsCamera.Status.Busy:return "其他 VeilLink 窗口正在使用系统相机。";
                 case WindowsCamera.Status.Unavailable:return "系统相机需要 Windows 11。";
             }
             if(media.VideoError!="")return media.VideoError;
-            if(input.Width==0)return "请先在手机开始传输画面。";
+            if(input.Width==0)return "请先在发送端开始传输画面。";
             string pair="输入 "+input.Summary+"    →    输出 "+output.Summary;
             if(windowsCamera.Active)return pair;
             if(input.Rate>output.MaxRate && SelectedRate()==0)return pair+"  ·  已限帧";
-            if(output.Rate>input.Rate)return "手机输入 "+input.Rate+" fps，选更高帧率会重复画面。";
-            if(output.Width*output.Height>input.Width*input.Height)return "手机输入 "+input.Size+"，放大不会增加画面细节。";
+            if(output.Rate>input.Rate)return "实际输入 "+input.Rate+" fps，选更高帧率会重复画面。";
+            if(output.Width*output.Height>input.Width*input.Height)return "实际输入 "+input.Size+"，放大不会增加画面细节。";
             if(output.Width*output.Height>1920*1080 || output.Rate>60)
                 return "输出 "+output.Summary+"，高负载时请降低分辨率或帧率。";
             return pair;
         }
         void DrawCamera(Graphics g,bool video){
-            Box(g,PaintKit.Panel,24,198,456,270);
-            T(g,"虚拟摄像头",44,207,170,28,16,Ink,true);
+            Box(g,PaintKit.Panel,24,184,456,312);
+            DrawDeviceHeading(g,44,false,"虚拟摄像头");
             bool active=windowsCamera.Active;
             var input=InputCamera();
             var output=active?windowsCamera.Output:OutputCamera(input);
-            T(g,CameraStatus(video),300,207,160,28,13,locked?Red:systemMode?Gold:camInstalled?Mint:Muted,true,true);
-            T(g,"在软件中选择",44,323,88,26,13,Dim);
-            T(g,(systemMode?systemModeButton:cameraModeButton).Device,138,323,322,26,14,Ink,true);
+            DrawBadge(g,460,CameraStatus(video),locked?Red:active || !systemMode && camInstalled && !normalPaused?Mint:Muted);
+            T(g,"在软件中选择",44,326,88,26,13,Dim);
+            T(g,(systemMode?systemModeButton:cameraModeButton).Device,138,326,322,26,14,Ink,true);
             if(systemMode){
-                T(g,"输出分辨率",44,349,160,22,12,Dim,true);
-                T(g,"输出帧率",215,349,107,22,12,Dim,true);
-                T(g,active?"停止后可换档":"",322,349,138,22,12,Dim,false,true);
-                T(g,CameraHint(input,output),44,414,416,22,13,locked || media.VideoError!=""?Red:Muted);
-                T(g,"开启后，手机重连会自动恢复共享。直播请只采集模型。",44,437,416,22,13,Gold);
+                T(g,"输出分辨率",44,357,160,22,12,Dim,true);
+                T(g,"输出帧率",215,357,107,22,12,Dim,true);
+                T(g,active?"停止后可换档":"",322,357,138,22,12,Dim,false,true);
+                T(g,CameraHint(input,output),44,435,416,22,13,locked || media.VideoError!=""?Red:Muted);
+                T(g,"重连会恢复已开启的共享。直播时请只采集模型。",44,460,416,22,13,Gold);
             }else{
-                T(g,"DirectShow",322,323,138,26,12,Dim,false,true);
+                T(g,"DirectShow",322,326,138,26,12,Dim,false,true);
                 string guide=!camInstalled?"首次使用请先注册普通相机。":prefs.Text("target")!=""?
-                    "已指定面捕程序，系统相机暂不可用。":"软件打不开普通相机时，请试「系统相机」。";
-                T(g,guide,44,349,416,22,13,Dim);
+                    "已指定面捕程序，系统相机暂不可用。":"游玩 VRChat 或应用打不开普通相机时，建议使用系统相机。";
+                T(g,guide,44,357,416,22,13,Dim);
                 string line=locked?"已锁定  ·  黑屏":media.VideoError!=""?media.VideoError:video?
                     "输入 "+input.Summary+"    "+(input.Height>input.Width?"竖屏":"横屏")+"  ·  丢帧 "+media.Lost:
                     "无视频输入  ·  输出黑屏";
-                T(g,line,44,414,416,22,13,locked || media.VideoError!=""?Red:Muted);
+                T(g,line,44,435,416,22,13,locked || media.VideoError!=""?Red:Muted);
                 string hint=normalPaused?"普通输出已暂停，开启后才会传送画面。":!camInstalled?
                     "直播建议注册时选择「只允许此程序并注册」。":prefs.Text("target")!=""?
                     "已限制读取，其他程序只能收到黑屏。":"其他程序也能读取。直播前可在「相机设置」中指定面捕程序。";
-                T(g,hint,44,437,416,22,13,normalPaused || !camInstalled?Dim:prefs.Text("target")!=""?Mint:Gold);
+                T(g,hint,44,460,416,22,13,normalPaused || !camInstalled?Dim:prefs.Text("target")!=""?Mint:Gold);
             }
         }
     }

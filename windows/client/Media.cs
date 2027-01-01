@@ -119,6 +119,19 @@ namespace VeilLink {
                 newAudio.Set();
             }
         }
+        // WebView2 owns this slot. Do not queue or keep the pointer after the call.
+        internal void WebFrame(IntPtr data,int bytes,int format,int width,int height,int fps,int degrees) {
+            lock(videoGuard) {
+                if(quit)return;
+                int n=Native.vl_web_frame(data,bytes,format,width,height,fps,degrees,videoEpoch);
+                if(n<0){VideoError="网页视频格式无效";ClearVideo(true);return;}
+                if(n==0)return;
+                Width=degrees%180==0?width:height;Height=degrees%180==0?height:width;
+                ConfiguredFps=fps;VideoError="";
+                Interlocked.Increment(ref Frames);
+                Interlocked.Exchange(ref LastVideo,EnvironmentTick.Now);
+            }
+        }
         void VideoLoop() {
             int hr=Native.vl_start(),last=int.MinValue;
             if(hr<0){VideoError="视频组件初始化失败 "+hr.ToString("X8");return;}
@@ -155,9 +168,20 @@ namespace VeilLink {
             string id=null;
             int rate=0,epoch=-1;
             var pcm=new short[9600];
-            long nextOpen=0;
+            long nextOpen=0,nextSystemOpen=0;
+            bool systemOpen=false;
             try {
                 while(!quit) {
+                    if(Device==Native.SystemMicId){
+                        if(!systemOpen && EnvironmentTick.Now>=nextSystemOpen){
+                            int result=Native.vl_system_mic_start();
+                            systemOpen=result>=0;
+                            AudioError=systemOpen?"":"系统麦克风启动失败 "+result.ToString("X8");
+                            nextSystemOpen=EnvironmentTick.Now+2000;
+                        }
+                    }else if(systemOpen){
+                        Native.vl_system_mic_stop();systemOpen=false;nextSystemOpen=0;
+                    }
                     Packet p=null;
                     int wait=200;
                     lock(audioGuard) {
@@ -175,11 +199,12 @@ namespace VeilLink {
                     if(p.Generation!=epoch || Muted || EnvironmentTick.Now-p.Arrival>Delay+180)continue;
                     var target=Device;
                     int count=Stereo.Convert(p.Bytes,p.Flags,Gain,pcm,out int left,out int right);
-                    if(target!="" && (target!=id || rate!=p.A) && EnvironmentTick.Now>=nextOpen) {
+                    if(target!="" && (target!=Native.SystemMicId || systemOpen) &&
+                        (target!=id || rate!=p.A) && EnvironmentTick.Now>=nextOpen) {
                         Native.vl_audio_close(); id=null;rate=0;
                         int res=Native.vl_audio_open(target,p.A);
                         if(res>=0){id=target;rate=p.A;AudioError="";}
-                        else {AudioError="音频线不可用 "+res.ToString("X8");nextOpen=EnvironmentTick.Now+1500;}
+                        else {AudioError="麦克风输出不可用 "+res.ToString("X8");nextOpen=EnvironmentTick.Now+1500;}
                     }
                     lock(audioGuard) {
                         if(epoch!=audioEpoch || Muted)continue;
@@ -194,7 +219,7 @@ namespace VeilLink {
                         Interlocked.Exchange(ref LastAudio,EnvironmentTick.Now);
                     }
                 }
-            } finally {Native.vl_audio_close(); Array.Clear(pcm,0,pcm.Length);}
+            } finally {Native.vl_audio_close();Native.vl_system_mic_stop();Array.Clear(pcm,0,pcm.Length);}
         }
         public void Dispose() {
             quit=true;Cut();

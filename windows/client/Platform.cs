@@ -10,8 +10,8 @@ using Microsoft.Win32;
 
 [assembly:System.Reflection.AssemblyTitle("VeilLink")]
 [assembly:System.Reflection.AssemblyProduct("VeilLink")]
-[assembly:System.Reflection.AssemblyVersion("0.1.7.0")]
-[assembly:System.Reflection.AssemblyFileVersion("0.1.7.0")]
+[assembly:System.Reflection.AssemblyVersion("0.2.0.0")]
+[assembly:System.Reflection.AssemblyFileVersion("0.2.0.0")]
 namespace VeilLink {
     internal static class Platform {
         [DllImport("user32.dll")] internal static extern bool RegisterHotKey(IntPtr h,int id,uint flags,uint key);
@@ -22,25 +22,26 @@ namespace VeilLink {
 
         internal static readonly string Home=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"VeilLink");
         const string Key=@"Software\Classes\CLSID\{B354CEB9-E8A3-4266-ACFD-5A572FBC7F64}\InprocServer32";
-        static string Name(bool x86){return x86?"VeilCamera32.dll":"VeilCamera.dll";}
+        const string MicKey=@"Software\Classes\CLSID\{06DA2679-ABB1-4D11-B6A6-63684464FE30}\InprocServer32";
+        static string Name(bool x86,bool microphone){return (microphone?"VeilMic":"VeilCamera")+(x86?"32":"")+".dll";}
         static string Absolute(string name) {return Path.Combine(AppDomain.CurrentDomain.BaseDirectory,name);}
-        internal static bool Installed(bool x86=false) {
+        internal static bool Installed(bool x86=false,bool microphone=false) {
             using(var root=RegistryKey.OpenBaseKey(RegistryHive.CurrentUser,x86?RegistryView.Registry32:RegistryView.Registry64))
-            using(var k=root.OpenSubKey(Key)){
+            using(var k=root.OpenSubKey(microphone?MicKey:Key)){
                 string file=k?.GetValue(null) as string;
                 return file!=null && File.Exists(file);
             }
         }
-        internal static bool SameCopy(bool x86=false) {
+        internal static bool SameCopy(bool x86=false,bool microphone=false) {
             using(var root=RegistryKey.OpenBaseKey(RegistryHive.CurrentUser,x86?RegistryView.Registry32:RegistryView.Registry64))
-            using(var k=root.OpenSubKey(Key)){
+            using(var k=root.OpenSubKey(microphone?MicKey:Key)){
                 string file=k?.GetValue(null) as string;
-                return String.Equals(file,Absolute(Name(x86)),StringComparison.OrdinalIgnoreCase);
+                return String.Equals(file,Absolute(Name(x86,microphone)),StringComparison.OrdinalIgnoreCase);
             }
         }
-        internal static void Camera(bool install) {
+        internal static void Camera(bool install,bool microphone=false) {
             foreach(bool x86 in new[]{false,true}) {
-                var dll=Absolute(Name(x86));
+                var dll=Absolute(Name(x86,microphone));
                 if(!File.Exists(dll))throw new FileNotFoundException("请解压完整的 Windows 压缩包。");
                 string dir=Environment.GetFolderPath(x86?Environment.SpecialFolder.SystemX86:Environment.SpecialFolder.System);
                 var start = new ProcessStartInfo(Path.Combine(dir,"regsvr32.exe"),
@@ -48,13 +49,32 @@ namespace VeilLink {
                     UseShellExecute=false, CreateNoWindow=true, WindowStyle=ProcessWindowStyle.Hidden
                 };
                 using(var p=Process.Start(start)){
-                    if(!p.WaitForExit(12000) || p.ExitCode!=0 || Installed(x86)!=install || (install && !SameCopy(x86)))
-                        throw new InvalidOperationException("虚拟摄像头注册失败。请关闭使用摄像头的软件后重试。");
+                    if(!p.WaitForExit(12000) || p.ExitCode!=0 || Installed(x86,microphone)!=install || (install && !SameCopy(x86,microphone)))
+                        throw new InvalidOperationException(microphone?"麦克风注册失败，请关闭正在使用它的应用后重试。":"虚拟摄像头注册失败。请关闭使用摄像头的软件后重试。");
                 }
             }
         }
-        internal static void CablePage() {
-            Process.Start(new ProcessStartInfo("https://vb-audio.com/Cable/"){UseShellExecute=true});
+        internal static bool HasSystemMicSetup {
+            get{return File.Exists(Absolute("SystemMicrophone/USBip-0.9.8.1-x64.exe")) &&
+                File.Exists(Absolute("veil_usb_mic.dll"));}
+        }
+        internal static int SetupSystemMic(){
+            string installer=Absolute("SystemMicrophone/USBip-0.9.8.1-x64.exe");
+            const string expected="38CAD6D4432B52D5BB9409D9AD03B72FDFFC4ADA4CD3A48FBECA1A2752A8518A";
+            // Keep the file open against modification until the installer exits.
+            using(var file=new FileStream(installer,FileMode.Open,FileAccess.Read,FileShare.Read))
+            using(var sha=System.Security.Cryptography.SHA256.Create()){
+                string hash=BitConverter.ToString(sha.ComputeHash(file)).Replace("-","");
+                if(hash!=expected)throw new InvalidDataException("USB/IP 驱动安装包校验失败，请重新解压 VeilLink。");
+                var start=new ProcessStartInfo(installer,
+                    "/SILENT /NORESTART /RESTARTEXITCODE=3010 /SP- /COMPONENTS=main,client"){
+                    UseShellExecute=true,Verb="runas"
+                };
+                using(var process=Process.Start(start)){
+                    process.WaitForExit();
+                    return process.ExitCode;
+                }
+            }
         }
         [STAThread] static void Main() {
             SetDefaultDllDirectories(0x1000);

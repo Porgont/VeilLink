@@ -1,0 +1,13 @@
+[package]
+name = "veil-usb-mic"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+publish = false
+
+[lib]
+name = "veil_usb_mic"
+crate-type = ["cdylib"]
+
+[dependencies]
+usbip-audio = { path = "upstream" }

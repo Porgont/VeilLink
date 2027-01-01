@@ -33,7 +33,43 @@ namespace VeilLink {
         }
     }
     internal class ActionButton : Button {
-        internal Color Background,Label;
+        [System.Runtime.InteropServices.DllImport("user32.dll",EntryPoint="SystemParametersInfoW")]
+        static extern bool ReadAnimationPreference(uint action,uint param,out int value,uint flags);
+        Color background,current,origin,destination;
+        internal Color Label;
+        Timer transition;
+        long began;
+        internal Color Background{
+            get{return background;}
+            set{if(background==value)return;background=value;Animate();}
+        }
+        static Color Mix(Color a,Color b,float t){
+            return Color.FromArgb((int)(a.R+(b.R-a.R)*t),(int)(a.G+(b.G-a.G)*t),(int)(a.B+(b.B-a.B)*t));
+        }
+        void Animate(){
+            var target=!Enabled?PaintKit.Soft:hover?Mix(Background,Background==PaintKit.Mint?PaintKit.Ink:PaintKit.Mint,.095f):Background;
+            if(destination==target)return;
+            destination=target;
+            transition?.Stop();
+            // A change of foreground contrast (for example, Start to Stop)
+            // must never leave a pale label on a pale button during a fade.
+            if(!IsHandleCreated || !Visible || current.IsEmpty || Math.Abs(target.GetBrightness()-current.GetBrightness())>.28f ||
+                FindForm()?.Opacity==0 ||
+                SystemInformation.HighContrast || !ReadAnimationPreference(0x1042,0,out int value,0) || value==0){
+                current=target;Invalidate();return;
+            }
+            if(transition==null){
+                transition=new Timer{Interval=16};
+                transition.Tick+=(s,e)=>{
+                    float t=Math.Min(1,(EnvironmentTick.Now-began)/145f);
+                    current=Mix(origin,destination,1-(1-t)*(1-t)*(1-t));
+                    if(t>=1 || !Visible){transition.Stop();current=destination;}
+                    Invalidate();
+                };
+            }
+            origin=current;began=EnvironmentTick.Now;
+            transition.Start();Invalidate();
+        }
         internal float Roundness=12;
         bool hover,held;
         internal ActionButton(string text,float scale,Color background,Color label,Action action){
@@ -44,18 +80,24 @@ namespace VeilLink {
             SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer,true);
             Click+=(s,e)=>action();
         }
-        protected override void OnMouseEnter(EventArgs e){base.OnMouseEnter(e);hover=true;Invalidate();}
-        protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);hover=held=false;Invalidate();}
+        protected override void OnMouseEnter(EventArgs e){base.OnMouseEnter(e);hover=true;Animate();}
+        protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);hover=held=false;Animate();Invalidate();}
         protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);held=true;Invalidate();}
         protected override void OnMouseUp(MouseEventArgs e){base.OnMouseUp(e);held=false;Invalidate();}
+        protected override void OnEnabledChanged(EventArgs e){base.OnEnabledChanged(e);Animate();}
+        protected override void Dispose(bool disposing){
+            if(disposing)transition?.Dispose();
+            base.Dispose(disposing);
+        }
         protected virtual void DrawContent(Graphics g,Color ink){
             PaintKit.Text(g,Text,Font,ink,ClientRectangle,false,true);
         }
         protected override void OnPaint(PaintEventArgs e){
             var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;
             g.Clear(BackColor);
-            var c=held?ControlPaint.Dark(Background,.12f):hover && Enabled?(Background==PaintKit.Mint?PaintKit.C(0x00664F):ControlPaint.Dark(Background,.04f)):Background;
-            PaintKit.Fill(g,c,new RectangleF(0,0,Width-1,Height-1),Roundness);
+            var c=held?Mix(current,PaintKit.Ink,.10f):current;
+            float inset=held && Enabled?Math.Max(.65f,Height*.018f):0;
+            PaintKit.Fill(g,c,new RectangleF(inset,inset,Width-1-inset*2,Height-1-inset*2),Roundness);
             DrawContent(g,Enabled?Label:PaintKit.Dim);
             if(Focused && ShowFocusCues)ControlPaint.DrawFocusRectangle(g,new Rectangle(5,5,Width-10,Height-10));
         }

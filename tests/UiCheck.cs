@@ -19,6 +19,8 @@ namespace VeilLink {
         [DllImport("VeilCore.dll",CallingConvention=CallingConvention.Cdecl)]
         static extern uint vl_test_route();
 
+        [DllImport("VeilCore.dll",CallingConvention=CallingConvention.Cdecl)]
+        static extern uint vl_test_mic();
         static void CheckCamera(Dashboard app,string dir){
             var camera=app.windowsCamera;
             void Await(WindowsCamera.Status state,bool active,int deadline=3000){
@@ -72,6 +74,30 @@ namespace VeilLink {
                         hello[hello.Length-1]=(byte)(video?1:2);
                         tls.Write(hello,0,hello.Length);
                         if(tls.ReadByte()!=(paired?0xA1:0xA0))throw new Exception("Unexpected pairing result");
+                        if(paired && !video){
+                            var media=app.media;
+                            media.Select(Native.DirectId);media.Gain=100;media.Delay=0;
+                            void Sound(int channels,int rate,uint expected){
+                                var data=new byte[24+rate/100*2*channels];
+                                data[0]=2;data[1]=data[23]=(byte)channels;
+                                BitConverter.GetBytes(IPAddress.HostToNetworkOrder(data.Length-24)).CopyTo(data,4);
+                                BitConverter.GetBytes(IPAddress.HostToNetworkOrder(timestamp+=10000)).CopyTo(data,8);
+                                BitConverter.GetBytes(IPAddress.HostToNetworkOrder(rate)).CopyTo(data,16);
+                                for(int i=24;i<data.Length;i+=2*channels){
+                                    data[i]=42;if(channels==2)data[i+2]=89;
+                                }
+                                tls.Write(data,0,data.Length);
+                                if(!SpinWait.SpinUntil(()=>vl_test_mic()==expected,1000))
+                                    throw new Exception("Phone audio mismatch "+media.AudioError);
+                            }
+                            Sound(2,48000,0x0059002A);
+                            media.Mute(true);
+                            Thread.Sleep(30);
+                            if(vl_test_mic()!=0)throw new Exception("Mute leaked audio");
+                            media.Mute(false);
+                            Sound(1,44100,0x002A002A);
+                            Console.WriteLine("PASS paired TLS audio, stereo + mono, mute and resume");
+                        }
                         if(!paired || !video){
                             if(camera.Current!=WindowsCamera.Status.Waiting || vl_test_route()!=0)
                                 throw new Exception("Output resumed without paired video");
@@ -115,7 +141,7 @@ namespace VeilLink {
                 var windows=FindButton("系统相机");
                 string a=normal.AccessibleDescription,b=windows.AccessibleDescription;
                 if(!a.Contains("常规面捕") || !a.Contains("指定程序") || !a.Contains("VeilLink Camera") ||
-                   !b.Contains("VRChat") || !b.Contains("其他程序") || !b.Contains("Windows 虚拟摄像头") ||
+                   !b.Contains("玩 VRChat 建议用系统相机") || !b.Contains("其他程序") || !b.Contains("Windows 虚拟摄像头") ||
                    a.StartsWith("已选中")!=!system || b.StartsWith("已选中")!=system ||
                    normal.Bounds.IntersectsWith(windows.Bounds))throw new Exception("Camera mode guidance incorrect");
             }
@@ -152,6 +178,10 @@ namespace VeilLink {
             if(size.Enabled || rate.Enabled || camera.Output.Width!=1280 || camera.Output.Rate!=60)
                 throw new Exception("Incorrect active output");
             Render(app,Path.Combine(dir,"dashboard-active.png"));
+            EnterSettings(app);
+            if(!camera.Active)throw new Exception("Entering settings interrupted the system camera");
+            app.Controls.OfType<Button>().Single(b=>b.Text=="返回首页").PerformClick();
+            if(!camera.Active)throw new Exception("Leaving settings interrupted the system camera");
             PushKey(450);WaitForGap();
             Render(app,Path.Combine(dir,"dashboard-waiting.png"));
             Resume();
@@ -161,7 +191,7 @@ namespace VeilLink {
             Click("停止系统相机");Await(WindowsCamera.Status.Off,false);
             app.UpdateView();
             if(!size.Enabled || !rate.Enabled)throw new Exception("Format selection stuck");
-            size.SelectedItem="跟随手机";rate.SelectedItem="跟随手机";
+            size.SelectedItem="跟随输入";rate.SelectedItem="跟随输入";
             Frame();app.media.Width=1080;app.media.Height=1920;
             Click("开启系统相机");Await(WindowsCamera.Status.Ready,true);
             if(camera.Output.Width!=1080 || camera.Output.Height!=1920 || camera.Output.Rate!=60)
@@ -186,6 +216,8 @@ namespace VeilLink {
             CheckGuide(true);
             DisconnectAfter(false,true);
             DisconnectAfter(true,false);
+            if(app.media.Hearing || vl_test_mic()!=0)throw new Exception("Disconnected mic still running");
+            app.media.Select("");
             DisconnectAfter(true,true);
             DisconnectAfter(true,true);
             Render(app,Path.Combine(dir,"dashboard-reconnect.png"));
@@ -195,10 +227,34 @@ namespace VeilLink {
             Console.WriteLine("Mode guidance, black standby over 5 s, unpaired and audio-only input, TLS reconnect, flush and manual stop passed");
             camera.Start(new CameraMode(640,480,20));Await(WindowsCamera.Status.Ready,true);
             PushKey(450);WaitForGap();
-            app.Panic();
+            EnterSettings(app);
+            app.Controls.OfType<Button>().Single(b=>b.Text.StartsWith("紧急切断")).PerformClick();
+            app.Controls.OfType<Button>().Single(b=>b.Text=="返回首页").PerformClick();
             if(!SpinWait.SpinUntil(()=>!camera.Active,3000) || !app.IsLocked)
                 throw new Exception("Emergency cut failed to stop the camera");
             Console.WriteLine("Isolated system camera start, decoded IDR recovery, stop, restriction, disconnect and emergency cut passed");
+        }
+        static void CheckBounds(Form app){
+            foreach(Control control in app.Controls){
+                if(!control.Visible)continue;
+                if(!app.ClientRectangle.Contains(control.Bounds))throw new Exception("Clipped control "+control.Text);
+                foreach(Control other in app.Controls){
+                    if(control!=other && other.Visible && other.Bounds.IntersectsWith(control.Bounds))
+                        throw new Exception("Overlapping "+control.Text+" / "+other.Text);
+                }
+            }
+        }
+        static ComboBox EnterSettings(Dashboard app){
+            app.Opacity=0;app.ShowInTaskbar=false;
+            app.Show();Application.DoEvents();
+            app.Controls.OfType<Button>().Single(b=>b.Text=="设置").PerformClick();
+            Application.DoEvents();
+            if(Application.OpenForms.Count!=1 || !app.Controls.OfType<Button>().Any(b=>b.Visible && b.Text=="返回首页") ||
+               !app.Controls.OfType<Button>().Any(b=>b.Visible && (b.Text.Contains("切断") || b.Text.Contains("解锁"))) ||
+               app.Controls.OfType<Button>().Any(b=>b.Visible && b.Text=="普通模式"))
+                throw new Exception("Settings must replace the home page in the same form");
+            CheckBounds(app);
+            return app.Controls.OfType<ComboBox>().Single(c=>c.Visible && c.Items.Contains("NV12"));
         }
         static void Render(Form f,string path) {
             f.ShowInTaskbar=false;
@@ -232,14 +288,41 @@ namespace VeilLink {
                     pin=app.pair.Pin;
                     app.UpdateView();
                     Render(app,Path.Combine(args[0],"dashboard.png"));
-                    using(var dlg=new OptionsWindow(app)){
-                        var format=dlg.Controls.OfType<ComboBox>().Single(c=>c.Items.Contains("NV12"));
+                    app.Show();Application.DoEvents();
+                    var normalMic=app.Controls.OfType<Button>().Single(b=>b.Text=="普通麦克风");
+                    var systemMic=app.Controls.OfType<Button>().Single(b=>b.Text=="系统麦克风");
+                    var primary=app.Controls.OfType<Button>().Single(b=>b.Text=="普通模式");
+                    var webButton=app.Controls.OfType<Button>().Single(b=>b.Text=="网页接收");
+                    if(app.ClientSize.Width<app.ClientSize.Height*1.45 || primary.Right>normalMic.Left ||
+                       primary.Top!=normalMic.Top || !webButton.Enabled)throw new Exception("Landscape dashboard layout");
+                    CheckBounds(app);
+                    if(!normalMic.AccessibleDescription.Contains("DirectShow") ||
+                       !systemMic.AccessibleDescription.Contains("Windows") ||
+                       normalMic.Bounds.IntersectsWith(systemMic.Bounds) ||
+                       !normalMic.AccessibleDescription.StartsWith("已选中") ||
+                       app.media.Device!="")throw new Exception("Incorrect initial microphone mode");
+                    // The isolated core does not register devices or attach USB/IP.
+                    if(!app.SetMicOutput(Native.DirectId))throw new Exception("Could not save existing mic output");
+                    systemMic.PerformClick();
+                    if(app.prefs.Text("micMode")!=Native.SystemMicId || app.prefs.Text("device")!="off" ||
+                       app.media.Device!="" || !systemMic.AccessibleDescription.StartsWith("已选中"))
+                        throw new Exception("Switching microphone modes left the old route active");
+                    Render(app,Path.Combine(args[0],"dashboard-system-mic.png"));
+                    app.Hide();
+                    {
+                        var format=EnterSettings(app);
                         if(format.SelectedIndex!=0 || !format.Items.Contains("NV21"))
                             throw new Exception("Automatic format or NV21 missing");
                         format.SelectedItem="NV12";
-                        Render(dlg,Path.Combine(args[0],"options.png"));
-                        dlg.Show();Application.DoEvents();
-                        dlg.Controls.OfType<Button>().Single(b=>b.Text=="保存设置").PerformClick();
+                        Render(app,Path.Combine(args[0],"options.png"));
+                        app.Show();Application.DoEvents();
+                        app.Controls.OfType<Button>().Single(b=>b.Text=="保存设置").PerformClick();
+                        CheckBounds(app);
+                        if(format.Visible || !normalMic.Visible)throw new Exception("Home controls did not return");
+                        if(EnterSettings(app)!=format || app.CancelButton==null)
+                            throw new Exception("Settings did not reuse controls or bind Escape");
+                        app.CancelButton.PerformClick();
+                        if(format.Visible || !normalMic.Visible)throw new Exception("Escape failed to return home");
                         if(app.prefs.CameraFormat!=nv12 || vl_test_preference()!=nv12)
                             throw new Exception("Camera preference not published");
                     }
@@ -252,11 +335,18 @@ namespace VeilLink {
                     Render(app,Path.Combine(args[0],"locked.png"));
                 }
                 using(var app=new Dashboard(home,true)){
-                    using(var dlg=new OptionsWindow(app)){
-                        var format=dlg.Controls.OfType<ComboBox>().Single(c=>c.Items.Contains("NV12"));
+                    if(!app.Controls.OfType<Button>().Single(b=>b.Text=="系统麦克风").AccessibleDescription.StartsWith("已选中") ||
+                       app.media.Device!="")throw new Exception("Stopped microphone mode did not persist");
+                    {
+                        var format=EnterSettings(app);
                         if(format.Text!="NV12" || app.prefs.CameraFormat!=nv12 ||
                            !SpinWait.SpinUntil(()=>vl_test_preference()==nv12,1500))
                             throw new Exception("Camera format lost on restart");
+                        format.SelectedItem="NV21";
+                        app.Controls.OfType<Button>().Single(b=>b.Text=="返回首页").PerformClick();
+                        if(format.Visible || app.prefs.CameraFormat!=nv12 || !app.Controls.OfType<Button>().Any(b=>b.Text=="设置" && b.Visible))
+                            throw new Exception("Returning from settings should cancel edits");
+                        app.Hide();
                     }
                     if(app.prefs.Text("cameraMode")!="system" || app.windowsCamera.Active ||
                        app.Controls.OfType<ComboBox>().Single(c=>c.AccessibleName=="系统相机分辨率").Text!="1920 × 1080" ||

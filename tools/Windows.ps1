@@ -21,10 +21,13 @@ if (!$ClientOnly) {
 }
 if (!$ClientOnly -and !$OnlyDependencies) {
     & "$PSScriptRoot/SystemCamera.ps1"
+    & "$PSScriptRoot/UsbMicrophone.ps1"
 }
 if (!$OnlyDependencies) {
+    . "$PSScriptRoot/WebReceiver.ps1"
+    Copy-VeilWebReceiver $bin
     $csc = "$vs/MSBuild/Current/Bin/Roslyn/csc.exe"
     $src = (Get-ChildItem -LiteralPath "$repo/windows/client" -Filter '*.cs').FullName
-    Invoke-Checked $csc /nologo /langversion:latest /target:winexe /platform:x64 /optimize+ /utf8output /codepage:65001 /deterministic /r:System.dll /r:System.Core.dll /r:System.Security.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll "/win32manifest:$repo/windows/client/app.manifest" "/win32icon:$repo/artwork/app.ico" "/out:$bin/VeilLink.exe" @src
+    Invoke-Checked $csc /nologo /langversion:latest /target:winexe /platform:x64 /optimize+ /utf8output /codepage:65001 /deterministic /r:System.dll /r:System.Core.dll /r:System.Security.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll "/win32manifest:$repo/windows/client/app.manifest" "/win32icon:$repo/artwork/app.ico" "/out:$bin/VeilLink.exe" @wvRefs @src
     Write-Host "Built $bin/VeilLink.exe"
 }

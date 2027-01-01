@@ -252,5 +252,31 @@ API int vl_video(const BYTE* packet,int len,LONGLONG us,UINT32 w,UINT32 h,UINT32
         return count;
     } catch(...) { decoder.reset(); return E_OUTOFMEMORY; }
 }
+// A WebRTC frame has already been decoded in WebView2. Publish directly into
+// the same routable I420 bus. The UI thread holds the source slot until return.
+API int vl_web_frame(const BYTE* src,int bytes,int format,int w,int h,int fps,int degrees,LONG epoch) {
+    if(!src || !dimensions(w,h) || fps<1 || fps>480 || format<0 || format>2 ||
+       degrees<0 || degrees>270 || degrees%90 || (format==2 && degrees))return E_INVALIDARG;
+    const int n=w*h;
+    if(bytes<(format==2?n*4:n*3/2))return E_INVALIDARG;
+    std::lock_guard lock(publication);
+    if(epoch!=generation || !output.bus)return 0;
+    if(!route)return 1; // Input is live, but the user has disabled output.
+    const int ow=degrees%180?h:w, oh=degrees%180?w:h;
+    auto& b=*output.bus;
+    auto* y=b.planes; auto* u=y+n; auto* v=u+n/4;
+    const auto rotate=static_cast<libyuv::RotationMode>(degrees);
+    int status=0;
+    b.begin();
+    if(format==0 && !degrees)memcpy(y,src,n*3/2);
+    else if(format==0)status=libyuv::I420Rotate(src,w,src+n,w/2,src+n+n/4,w/2,
+        y,ow,u,ow/2,v,ow/2,w,h,rotate);
+    else if(format==1)status=libyuv::NV12ToI420Rotate(src,w,src+n,w,y,ow,u,ow/2,v,ow/2,w,h,rotate);
+    else status=libyuv::ABGRToI420(src,w*4,y,w,u,w/2,v,w/2,w,h);
+    b.tag=route;b.w=ow;b.h=oh;b.enabled=!status;b.fps=fps;
+    if(!status)b.stamp();
+    b.end();
+    return status?E_FAIL:1;
+}
 API void vl_reset_decoder() { decoder.reset(); }
 API void vl_stop() { vl_black(); decoder.reset(); MFShutdown(); }
