@@ -33,6 +33,7 @@ async function page(name,width=1160,height=840) {
   }
   p=p||await browsers.get(name).newPage({viewport:{width,height}});
   pages.push(p);
+  if(name!=="android")await p.emulateMedia({reducedMotion:"reduce"});
   p.setDefaultTimeout(14000);
   p.on("pageerror",e=>errors.push(name+" "+e.message));
   p.on("console",m=>{if(["error","warning"].includes(m.type()))console.log("Browser",name,m.text().slice(0,180));});
@@ -52,7 +53,7 @@ async function page(name,width=1160,height=840) {
 }
 async function snapshot(p,file){
   assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"horizontal overflow "+file);
-  if(results)await p.screenshot({fullPage:true,animations:"disabled",path:path.join(results,file+".png")});
+  if(results)await p.screenshot({fullPage:true,path:path.join(results,file+".png")});
 }
 async function waitFor(p,selector,timeout=14000){
   await p.waitForFunction(q=>!document.querySelector(q).hidden||!document.querySelector("#alert").hidden,selector,{timeout});
@@ -69,6 +70,61 @@ async function verifyQR(p) {
   assert.ok(matches,"unreadable QR");
 }
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+// Serve a test-only WebView2 origin to this isolated context. The public
+// server serves web/ only. WebBridge.ps1 tests the real Windows adapter.
+async function windowsPanel(engine) {
+  const r=await page(engine);
+  const origin="https://receiver.veillink.invalid/";
+  const privateRoot=path.resolve(__dirname,"../windows/receiver");
+  const shared=["mark.svg","connect.svg","app.css","peer.js","pair.js","pairing-ui.js","qr.js","vendor/qrcode.js","vendor/jsQR.js"];
+  await r.route(origin+"**",async route=>{
+    const file=new URL(route.request().url()).pathname.slice(1);
+    if(file==="desktop.js")return route.fulfill({contentType:"text/javascript",body:`
+      export const desktop={
+        begin(){},stop(){window.lastTracks=null;},stats(){},
+        tracks(video,audio){window.lastTracks={video:!!video,audio:!!audio};}
+      };`});
+    const directory=shared.includes(file)?root:privateRoot;
+    const target=path.join(directory,file);
+    if(!target.startsWith(directory+path.sep)||!fs.existsSync(target))return route.abort();
+    await route.fulfill({path:target});
+  });
+  await r.goto(origin+"index.html");
+  await r.waitForFunction(()=>document.body.classList.contains("native"));
+  assert.equal(await r.locator("video,#previewBtn,#listenBtn,#sender,#receiver").count(),0);
+  return r;
+}
+async function checkSender(p,url,engine,layout){
+  for(const hash of ["","#send","#receive"]){
+    await p.goto(url+hash);
+    await p.waitForFunction(()=>document.body.dataset.phase==="idle" && !location.hash);
+    assert.equal(await p.locator("#create,#receiver,#sender,#role,#listenBtn,#lanIP").count(),0);
+    assert.ok(await p.locator("#scanBtn").isVisible());
+    assert.ok(await p.locator("#import").isDisabled());
+    assert.match(await p.locator("#intro").innerText(),/系统相机和系统麦克风可以同时使用/);
+    assert.match(await p.locator("#lead").innerText(),/网页接收/);
+    assert.equal(await p.locator("#useAudio").isChecked(),false);
+    assert.match(await p.locator("#configHint").innerText(),/需要声音时请打开「麦克风」/);
+    assert.match(await p.locator("#outputs").innerText(),/开启系统相机/);
+    assert.match(await p.locator("#outputs").innerText(),/开启输出/);
+    assert.equal(await p.evaluate(()=>captureRequests.length),0);
+    if(hash==="#receive")assert.match(await p.locator("#tip").textContent(),/Windows 客户端/);
+  }
+  await p.reload();
+  await p.waitForFunction(()=>document.body.dataset.phase==="idle");
+  assert.ok(await p.evaluate(()=>{const ids=Array.from(document.querySelectorAll("[id]"),n=>n.id);return ids.length===new Set(ids).size;}),"duplicate control ID");
+  await p.locator("#helpBtn").click();
+  await p.locator("#help[open] .exit").click();
+  await snapshot(p,"web-sender");
+  if(layout)for(const [w,h] of [[320,670],[390,844],[844,390],[1024,768],[1440,1200]]){
+    await p.setViewportSize({width:w,height:h});
+    await snapshot(p,engine+"-s"+w);
+  }
+  console.log("PASS sender-only default, old links, Windows instructions, no capture on page load");
+}
+async function tracks(p,video,audio){
+  await p.waitForFunction(([v,a])=>window.lastTracks?.video===v && window.lastTracks.audio===a,[video,audio]);
+}
 async function pairing(r,s,url,tests) {
   if(process.env.VEILLINK_TEST_LAN){
     const field=r.locator("#lanIP");
@@ -87,7 +143,7 @@ async function pairing(r,s,url,tests) {
   await r.locator("#create").click();
   await waitFor(r,"#ticket");
   const invitation=await r.locator("#outgoing").inputValue();
-  assert.ok(invitation.startsWith(url+"#VLW1.I."));
+  assert.ok(invitation.startsWith("https://cal.pugua.net/veillink/web/#VLW1.I."));
   if(tests){
     const candidates=JSON.parse(Buffer.from(invitation.split("#VLW1.I.")[1],"base64url"))[7];
     console.log("Receiver candidates",candidates.length,"mDNS",candidates.filter(e=>e[0].endsWith(".local")).length);
@@ -98,7 +154,7 @@ async function pairing(r,s,url,tests) {
     assert.match(await r.locator("#alert").textContent(),/邀请/);
     await r.locator("#incoming").fill("");
   }
-  await s.goto(invitation);
+  await s.goto(url+"#"+invitation.split("#")[1]);
   await s.locator("#incoming").waitFor({state:"visible"});
   await s.waitForFunction(()=>!location.hash);
   assert.ok((await s.locator("#incoming").inputValue())===invitation.split("#")[1],"invitation field not updated");
@@ -127,23 +183,11 @@ async function pairing(r,s,url,tests) {
 async function run() {
   const [receiver="edge",sender=receiver,mode="all"]=process.argv.slice(2);
   const url=process.env.VEILLINK_WEB_URL||"http://127.0.0.1:"+server.address().port+"/";
-  const r=await page(receiver);
-  await r.goto(url+"#receive");
-  assert.ok(await r.evaluate(()=>{const ids=Array.from(document.querySelectorAll("[id]"),n=>n.id);return ids.length===new Set(ids).size;}),"duplicate control ID");
-  await r.locator("#helpBtn").click();
-  await r.locator("#help[open] .exit").click();
-  await snapshot(r,"web-receive");
-  if(mode==="layout") {
-    for(const [w,h] of [[320,670],[390,844],[844,390],[1024,768],[1440,1200]]){
-      await r.setViewportSize({width:w,height:h});
-      await snapshot(r,receiver+"-r"+w);
-      await r.locator("#sender").click();
-      await snapshot(r,receiver+"-s"+w);
-      await r.locator("#receiver").click();
-    }
-    assert.deepEqual(errors,[]);
-    return;
-  }
+  const probe=await page(receiver);
+  await checkSender(probe,url,receiver,mode==="layout");
+  if(mode==="layout"){assert.deepEqual(errors,[]);return;}
+  const r=await windowsPanel(receiver);
+  await snapshot(r,"windows-panel");
   const s=await page(sender,390,844);
   await pairing(r,s,url,true);
   await snapshot(s,"web-paired");
@@ -158,27 +202,26 @@ async function run() {
   await s.locator("#useAudio").check();
   await s.locator("#start").click();
   await waitFor(s,"#pauseAudio");
-  await waitFor(r,"#previewBtn");
-  await waitFor(r,"#listenBtn");
+  await tracks(r,true,true);
   await r.waitForFunction(()=>document.getElementById("fps").textContent.includes("fps"));
-  assert.equal(await r.evaluate(()=>document.querySelector("#preview").srcObject===null),true);
+  assert.equal(await s.evaluate(()=>document.querySelector("#preview").srcObject===null),true);
   await sleep(1800);
   console.log("PASS real WebRTC",sender,"->",receiver,(await r.locator(".stats").innerText()).replace(/\s+/g," "),(await r.locator("#detail").textContent()));
   await snapshot(r,"web-active");
   await snapshot(s,"web-sending");
-  await r.locator("#previewBtn").click();
-  assert.ok(await r.locator("#preview").isHidden());
-  await r.locator("#confirmPreview").click();
-  await r.waitForFunction(()=>document.getElementById("preview").videoWidth>0);
-  await r.keyboard.press("Escape");
-  assert.ok(await r.locator("#preview").isHidden());
+  await s.locator("#previewBtn").click();
+  assert.ok(await s.locator("#preview").isHidden());
+  await s.locator("#confirmPreview").click();
+  await s.waitForFunction(()=>document.getElementById("preview").videoWidth>0);
+  await s.keyboard.press("Escape");
+  assert.ok(await s.locator("#preview").isHidden());
   await s.locator("#pauseAudio").click();
-  await r.locator("#listenBtn").waitFor({state:"hidden"});
+  await tracks(r,true,false);
   assert.equal(await s.locator("#pauseAudio").getAttribute("aria-pressed"),"true");
   await s.locator("#pauseVideo").click();
-  await r.locator("#previewBtn").waitFor({state:"hidden"});
+  await tracks(r,false,false);
   await s.locator("#pauseVideo").click();await s.locator("#pauseAudio").click();
-  await waitFor(r,"#previewBtn");await waitFor(r,"#listenBtn");
+  await tracks(r,true,true);
   await s.locator("#res").selectOption("640");
   await s.waitForFunction(()=>!document.getElementById("res").disabled);
   await sleep(1400);
@@ -192,9 +235,9 @@ async function run() {
     await s.locator("#useVideo").setChecked(!audio);
     await s.locator("#useAudio").setChecked(audio);
     await s.locator("#start").click();
-    await waitFor(r,audio?"#listenBtn":"#previewBtn");
+    await tracks(r,!audio,audio);
     assert.equal(await s.evaluate(()=>localTracks.filter(t=>t.readyState==="live").length),1);
-    assert.ok(await r.locator(audio?"#previewBtn":"#listenBtn").isHidden());
+    assert.ok(await s.locator(audio?"#previewBtn":"#pauseAudio").isHidden());
     await s.locator("#stop").click();
     await r.locator("#connected").waitFor({state:"hidden"});
     assert.ok(await s.evaluate(()=>localTracks.every(t=>t.readyState==="ended")));

@@ -44,7 +44,7 @@ namespace VeilLink {
             settings=ButtonAt("设置",847,18,105,38,Soft,Ink,OpenSettings);
             pairButton=ButtonAt("配对手机",657,97,132,44,Mint,Deep,OpenPair,true);
             webButton=ButtonAt("网页接收",801,97,131,44,Teal,Mint,OpenWeb,true);
-            webButton.AccessibleDescription="接收安卓、iPhone 或电脑浏览器的音视频。打开后生成网页邀请。";
+            webButton.AccessibleDescription="手机用网页发送，电脑在这里生成配对邀请。可以同时使用系统相机和系统麦克风。";
             BuildCameraControls();
             micButton=ButtonAt("立即静音",705,386,103,40,Soft,Ink,MicClick,true);
             BuildMicControls();
@@ -252,7 +252,7 @@ namespace VeilLink {
                 Box(g,state,48,98,10,10,5);
                 T(g,locked?"紧急锁定":host==null?"服务未启动":connected?"正在接收":web!=null?"等待网页配对":"等待设备连接",72,85,245,34,19,Ink,true);
                 string detail=locked?"相机黑屏，麦克风静音":host==null?offline:
-                    connected?host.Peer:web!=null?"在网页接收窗口生成邀请":host.Error!=""?host.Error:"安卓应用可扫码，浏览器请选「网页接收」";
+                    connected?host.Peer:web!=null?"在网页接收窗口生成邀请":host.Error!=""?host.Error:"手机用浏览器时，请点「网页接收」";
                 T(g,detail,44,120,284,28,13,Muted);
                 using(var pen=new Pen(Line)){
                     foreach(int x in new[]{339,636})g.DrawLine(pen,Px(x),Px(95),Px(x),Px(146));

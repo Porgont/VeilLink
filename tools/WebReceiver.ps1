@@ -10,7 +10,11 @@ $wvRefs=@("/r:$wv/lib/net462/Microsoft.Web.WebView2.Core.dll","/r:$wv/lib/net462
 function Copy-VeilWebReceiver([string]$target) {
     New-Item -ItemType Directory -Force -Path "$target/Web/vendor" | Out-Null
     Copy-Item -LiteralPath "$wv/lib/net462/Microsoft.Web.WebView2.Core.dll","$wv/lib/net462/Microsoft.Web.WebView2.WinForms.dll","$wv/runtimes/win-x64/native/WebView2Loader.dll" -Destination $target -Force
-    foreach($name in @('index.html','mark.svg','connect.svg','app.css','app.js','capture.js','session.js','pair.js','qr.js','desktop.js','pcm.js','vendor/jsQR.js','vendor/jsQR-LICENSE.txt','vendor/qrcode.js','vendor/qrcode-LICENSE.txt')){
+    foreach($name in @('mark.svg','connect.svg','app.css','peer.js','pair.js','qr.js','pairing-ui.js','vendor/jsQR.js','vendor/jsQR-LICENSE.txt','vendor/qrcode.js','vendor/qrcode-LICENSE.txt')){
         Copy-Item -LiteralPath "$repo/web/$name" -Destination "$target/Web/$name" -Force
+    }
+    # The receiver, including its WebView2 bridge, is private to the Windows app.
+    foreach($name in @('index.html','receiver.css','receiver.js','input.js','desktop.js','pcm.js')){
+        Copy-Item -LiteralPath "$repo/windows/receiver/$name" -Destination "$target/Web/$name" -Force
     }
 }

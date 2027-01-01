@@ -38,7 +38,7 @@ namespace VeilLink {
                 Console.WriteLine("INV "+code);
                 string reply=await Task.Run(()=>Console.ReadLine());
                 if(reply==null || !System.Text.RegularExpressions.Regex.IsMatch(reply,@"^VLW1\.R\.[\w-]{1,3500}$"))throw new Exception("Expected test reply");
-                await receiver.Browser.ExecuteScriptAsync("document.getElementById('incoming').value='"+reply+"';document.getElementById('import').click()");
+                await receiver.Browser.ExecuteScriptAsync("var input=document.getElementById('incoming');input.value='"+reply+"';input.dispatchEvent(new Event('input'));document.getElementById('import').click()");
                 await Wait(receiver,"document.getElementById('check')?.textContent");
                 Console.WriteLine("READY");
                 var time=System.Diagnostics.Stopwatch.StartNew();
@@ -60,7 +60,7 @@ namespace VeilLink {
                     }
                     long ms=time.ElapsedMilliseconds;
                     if(ms-last<500)continue;
-                    var detail=await receiver.Browser.ExecuteScriptAsync("['alert','stateText','size','fps','detail'].map(x=>document.getElementById(x)?.textContent).concat(document.querySelector('meter').value.toFixed(2))");
+                    var detail=await receiver.Browser.ExecuteScriptAsync("['alert','stateText','size','fps','detail'].map(x=>document.getElementById(x)?.textContent)");
                     var peak=vl_test_mic();
                     Console.WriteLine("STAT "+String.Join(" ",ms,media.Width,media.Height,media.Frames,media.Lost,
                         media.Rate,media.Channels,media.PeakLeft,media.PeakRight,vl_test_route(),peak!=0?1:0,host.Connected?1:0,

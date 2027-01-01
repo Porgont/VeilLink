@@ -1,6 +1,6 @@
 # 构建和验证
 
-VeilLink Windows 0.2.0 和 Android 0.1.0 面向 Android 10 及以上版本与 Windows 11 x64。以下命令在 Windows 的 PowerShell 7 中从仓库根目录运行。首次构建需要联网获取带固定校验值的 ZXing、libyuv、WiX、WebView2 SDK 及 USB/IP 相关依赖。日常运行无需这些下载源。
+VeilLink Windows 0.2.1 和 Android 0.1.0 面向 Android 10 及以上版本与 Windows 11 x64。以下命令在 Windows 的 PowerShell 7 中从仓库根目录运行。首次构建需要联网获取带固定校验值的 ZXing、libyuv、WiX、WebView2 SDK 及 USB/IP 相关依赖。日常运行无需这些下载源。
 
 ## 构建
 
@@ -20,7 +20,7 @@ Android 端设置 `JAVA_HOME` 指向 JDK 17 或以上版本，`ANDROID_HOME` 指
 
 ## 网页和 Windows 接收
 
-`web/` 可以直接部署到 HTTPS 站点的子目录下。本机开发可用 `python -m http.server 8080 --bind 127.0.0.1 --directory web` 启动，在两个浏览器上下文分别测试。手机访问需要有效 HTTPS。构建时 `tools/WebReceiver.ps1` 将同一套静态资源和 WebView2 绑定复制到 Windows 包中，客户端无需架设本地网页服务器。
+`web/` 可以直接部署到 HTTPS 站点的子目录下。本机开发可用 `python -m http.server 8080 --bind 127.0.0.1 --directory web` 启动，查看发送页，手机访问需要有效 HTTPS。公开站点只部署 `web/`，请勿将 `windows/receiver/` 发布到站点。接收页和原生桥接代码只存在于 Windows 客户端。构建时 `tools/WebReceiver.ps1` 从 `web/` 复制共享的配对、传输、样式和二维码模块，再复制 `windows/receiver/` 的离线页面及 WebView2 绑定。客户端无需架设网页服务器。
 
 邀请和回执先协商数据通道，包含单次标识和连接参数。邀请使用网址片段，加载后移除。只传递本地 UDP 主机候选地址或 mDNS 名称，不配置 STUN 或 TURN 服务器。浏览器不公开发送端地址时仍可向邀请端发起连接。点击「开始发送」才请求媒体并通过数据通道协商视频和音频。核对码来自两端的 DTLS 指纹，请在自己的设备间比对。扫码需要单独的镜头授权。
 
@@ -38,7 +38,7 @@ node tests/WebCheck.cjs webkit webkit layout
 ./tests/WebBridge.ps1
 ```
 
-WebCheck 参数为接收端、发送端、测试范围。可设置 VEILLINK_WEB_CHECK 保存截图，其中的配对信息请勿发布。测试地址由 VEILLINK_WEB_URL 指定，结尾带斜线。VEILLINK_TEST_NO_PERMISSION=1 和 data 模式可验证无设备权限配对。VEILLINK_TEST_LAN=1 使用首个私网 IPv4。VEILLINK_TEST_MASK_ADDRESS=1 模拟隐藏发送端地址。WebBridge 支持 VEILLINK_TEST_WIDTH、VEILLINK_TEST_FPS 和 VEILLINK_TEST_HOLD（最小化持续毫秒数）。
+WebCheck 的前两个参数指定模拟 Windows 接收面板和网页发送端的浏览器引擎，第三个参数选择测试范围。测试单独加载离线接收页面并模拟原生接口。WebBridge 另用 WebView2 和隔离的媒体通道验证 Windows 端。可设置 VEILLINK_WEB_CHECK 保存截图，其中的配对信息请勿发布。测试地址由 VEILLINK_WEB_URL 指定，结尾带斜线。VEILLINK_TEST_NO_PERMISSION=1 和 data 模式可验证无设备权限配对。VEILLINK_TEST_LAN=1 使用首个私网 IPv4。VEILLINK_TEST_MASK_ADDRESS=1 模拟隐藏发送端地址。WebBridge 支持 VEILLINK_TEST_WIDTH、VEILLINK_TEST_FPS 和 VEILLINK_TEST_HOLD（最小化持续毫秒数）。
 
 在独立 Android 15 模拟器测试时，设置 VEILLINK_TEST_EMULATOR 为该实例的 emulator-编号，使用 VEILLINK_WEB_PORT 指定本地测试端口，通过 adb reverse 映射后运行 `node tests/WebCheck.cjs edge android all` 或 WebBridge。测试会控制该模拟器的 Chrome，请使用空白测试实例。Windows 上的 WebKit 布局检查不等于 iPhone 实机媒体测试。
 
@@ -48,7 +48,7 @@ WebCheck 参数为接收端、发送端、测试范围。可设置 VEILLINK_WEB_
 
 使用 `./tests/CameraFormats.ps1 -Pixels` 追加 32 位和 64 位的合成画面测试，需要 Python 3.8+ 和 PATH 中的 FFmpeg。测试直接编译相机源文件，使用独立共享内存和 DirectShow 测试接收引脚，检查图像、帧长、时间戳、过期、黑屏、按进程限制和恢复。具体覆盖见 [格式表](Formats.md)。
 
-Windows 0.2.0 的合成画面测试还会检查 VRChat 的三个简化 DirectShow 格式。64 位构建提供 ObsOutputTest，用独立的测试通道验证 20 帧和 30 帧的 NV12 输出、画面方向、色度、重复启动、程序限制、过期处理、停止清屏和快速重连。它不占用系统的 OBS 虚拟相机，也无需安装 OBS Studio。
+Windows 0.2.1 的合成画面测试还会检查 VRChat 的三个简化 DirectShow 格式。64 位构建提供 ObsOutputTest，用独立的测试通道验证 20 帧和 30 帧的 NV12 输出、画面方向、色度、重复启动、程序限制、过期处理、停止清屏和快速重连。它不占用系统的 OBS 虚拟相机，也无需安装 OBS Studio。
 
 ```powershell
 $buildRoot = if ($env:VEILLINK_WORK) { $env:VEILLINK_WORK } else { '.build' }
@@ -60,7 +60,7 @@ cmake --build "$buildRoot/native-x64" --config Release --target ObsOutputTest
 
 `windows/system` 使用 [MFCreateVirtualCamera](https://learn.microsoft.com/en-us/windows/win32/api/mfvirtualcamera/nf-mfvirtualcamera-mfcreatevirtualcamera) 在当前用户会话创建临时设备。安装包将 VeilLinkSource.dll 注册到本机，Windows [Camera Frame Server](https://learn.microsoft.com/en-us/windows-hardware/drivers/stream/frame-server-custom-media-source) 通过本地管道向接收端按需取帧。每次开启使用新的通道标识，只处理视频。系统相机使用独立的共享内存版本标记，普通 DirectShow 组件和 OBS 兼容工具不会读取这种帧。切换模式会改变传输代次，旧会话无法继续。启动时或输出期间检测到指定程序限制都会停止共享。用户会话内其他有权限的应用也能打开这个设备。
 
-0.2.0 接收端沿用 0.1.5 的系统组件和管道协议。画面过期（250 毫秒）或解码器重置时，发布端只发黑帧，设备持续运行。重置解码器会清掉无效帧，保留同一连接中仍有效的关键帧。手机断开、停传、重连时会清除旧帧并重置解码器，系统相机保留原通道和输出规格。仅当有新视频时恢复画面。手动停止、锁定或改变读取范围会终止共享。普通相机和 OBS 的超时策略保持不变。
+0.2.1 接收端沿用 0.1.5 的系统组件和管道协议。画面过期（250 毫秒）或解码器重置时，发布端只发黑帧，设备持续运行。重置解码器会清掉无效帧，保留同一连接中仍有效的关键帧。手机断开、停传、重连时会清除旧帧并重置解码器，系统相机保留原通道和输出规格。仅当有新视频时恢复画面。手动停止、锁定或改变读取范围会终止共享。普通相机和 OBS 的超时策略保持不变。
 
 构建后可先运行进程内测试。它通过未注册的 DLL 和 Media Foundation Source Reader 检查 NV12、YUY2、0.1.4 默认尺寸兼容性、720p / 60、1080p / 120、4K / 60、竖屏、非整齐宽度、无效尺寸、帧间隔、横竖屏留边、无输入、限制、锁定、黑帧、同一读取器跨多次断流恢复、长时间黑屏、时钟回绕和释放。计时包含读回合成像素的开销。它不会创建 Windows 设备。
 

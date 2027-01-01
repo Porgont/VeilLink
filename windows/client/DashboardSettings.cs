@@ -154,7 +154,7 @@ namespace VeilLink {
             T(g,"撤销后会断开连接并锁定接收。",205,437,255,38,13,Muted,false,true);
             Box(g,PaintKit.Panel,496,344,456,152);
             T(g,"快捷键",516,357,176,32,17,Ink,true);
-            T(g,"VeilLink  0.2.0",697,357,235,32,13,Dim,false,true);
+            T(g,"VeilLink  0.2.1",697,357,235,32,13,Dim,false,true);
             T(g,"紧急切断并锁定",516,395,198,28,14,Muted);
             T(g,hotCut?"Ctrl + Shift + F10":"未注册，请使用下方按钮",721,395,211,28,14,hotCut?Ink:Muted,true,true);
             T(g,"麦克风静音",516,427,198,28,14,Muted);

@@ -1,0 +1,33 @@
+.hero{display:block;width:100%;margin:28px 0 35px;max-height:230px}
+#lanOptions{font-size:14px;margin-top:15px;padding-top:13px;border-top:1px solid var(--line)}
+#lanOptions summary{cursor:pointer;color:var(--teal);font-weight:600}
+#lanOptions label{display:block;margin-top:12px;color:var(--sub)}
+#lanIP{width:100%;font-size:16px;padding:8px 13px;border-radius:10px;border:1px solid var(--line);background:#f8fbfb;margin:5px 0 8px}
+.guide ol{counter-reset:n;list-style:none;padding:0}
+.guide li{counter-increment:n;margin-top:20px;position:relative;padding-left:41px}
+.guide li:before{content:counter(n);position:absolute;top:0;left:0;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--mint);color:var(--teal);font:700 14px/1.4 "Segoe UI",sans-serif}
+.guide li p{margin-top:5px}
+.guide li b{font-size:15px}
+.output h2 svg{color:var(--teal)}
+.output p{margin:12px 0 0}
+[data-phase=invite] .layout{grid-template-columns:repeat(2,minmax(0,1fr))}
+[data-phase=invite] .main{text-align:center}
+[data-phase=invite] .headline{text-align:left}
+.native .bar{margin-top:15px;min-height:40px}
+.native #state{margin:0 auto 0 0}
+.native main{width:min(1000px,calc(100% - 32px))}
+.native #enlarge{width:min(242px,100%)}
+.output p{line-height:1.65;font-size:14px}
+.output b{color:var(--ink)}
+@media(max-width:850px){
+  [data-phase=invite] .layout{grid-template-columns:minmax(0,1fr)}
+  .guide{display:none}
+  .hero{max-height:150px;margin:20px 0}
+}
+@media(max-height:700px){
+  .hero{max-height:142px;margin:14px auto}
+  .card,aside .card{padding:18px}
+  .guide li{margin-top:12px}
+  .native .bar{margin:10px auto}
+  .output p{margin-top:8px}
+}
